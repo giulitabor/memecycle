@@ -84,7 +84,7 @@ Never expose service-role keys or ingestion secrets in browser bundles.
 
 ## Free public discovery capture
 
-`GET /api/cron/public-signal-capture` is protected by `Authorization: Bearer <CRON_SECRET>` and is scheduled once daily at 14:00 UTC. It makes three sequential keyless DexScreener requests:
+`GET /api/cron/public-signal-capture` is protected by `Authorization: Bearer <CRON_SECRET>` and is scheduled once daily at 14:00 UTC. It makes three sequential keyless discovery requests plus up to three batched token-pair requests for market snapshots:
 - latest token profiles;
 - latest token boosts;
 - top token boosts.
@@ -130,7 +130,7 @@ The current daily snapshot cadence intentionally excludes 1h and 6h event-study 
 
 ## Forecast quality gate and real-outcome scoring
 
-POST /api/forecasts/submit accepts a candidate token forecast from a server-side research model using Authorization: Bearer CRON_SECRET. It enforces:
+POST /api/cron/forecast-resolve with JSON body action=submit accepts a candidate token forecast from a server-side research model using Authorization: Bearer CRON_SECRET. It enforces:
 - at least 100 training observations;
 - at least 30 calibration observations;
 - at least 80% feature coverage and no missing critical features;
@@ -140,7 +140,7 @@ POST /api/forecasts/submit accepts a candidate token forecast from a server-side
 
 If any gate fails, the request writes a private record to mc_forecast_abstentions and returns ABSTAIN; it does not invent probabilities. Accepted trials remain private and pending until target-time market evidence is available.
 
-GET /api/cron/forecast-resolve runs daily at 16:00 UTC. It scores a trial against the first stored market snapshot at or after its target time, with strict tolerances (2h for 1h, 4h for 6h, 36h for longer horizons). If no suitable target-time observation appears within 48 hours, the trial is marked invalid and abstained rather than scored against a much later price. Brier score and model metrics are computed only for resolved public trials meeting the existing minimum sample threshold. There is currently no calibrated forecast-producing model in this repository; the submit endpoint is a guarded interface, not a claim that automated forecasts are already being generated.
+GET /api/cron/forecast-resolve runs daily at 16:00 UTC. It scores a trial against the first stored market snapshot at or after its target time, with strict tolerances (2h for 1h, 4h for 6h, 36h for longer horizons). If no suitable target-time observation appears within 48 hours, the trial is marked invalid and abstained rather than scored against a much later price. Brier score and model metrics are computed only for resolved private research trials meeting the existing minimum sample threshold. There is currently no calibrated forecast-producing model in this repository; the submit endpoint is a guarded interface, not a claim that automated forecasts are already being generated.
 
 ## Daily schedule (UTC)
 
@@ -152,3 +152,23 @@ GET /api/cron/forecast-resolve runs daily at 16:00 UTC. It scores a trial agains
 All raw wallet activity, wallet links, token snapshots, event-study rows, forecast trials and abstention records remain private behind RLS and service-role access. No live trading or wallet signing is performed.
 
 Event-study performance summaries are stored in mc_event_study_metrics. They require at least 30 resolved observations per alert type and horizon before reporting positive-return rate, mean/median return, favourable/adverse excursion, liquidity change and lift versus the pooled alert sample. The pooled alert rate is a descriptive internal reference, not a true no-alert matched control; do not interpret it as causal incremental predictive value. A matched no-alert control cohort and market/sector benchmark are still needed before claiming an alert predicts returns better than the background market.
+
+
+## FOMO app-feed bridge (optional, free tier)
+
+FOMO (fomo.family) does not publish an official developer API. Its notification settings are primarily in the mobile app; the web app exposes only trader-activity alert settings. An independent, unofficial service, FOMO API (fomoapi.io), documents an app-feed WebSocket at wss://api.fomoapi.io/ws/alerts. Its free tier currently advertises 250,000 credits/month and the app-feed stream, realtime for the first 7 days on a free key and then 15 seconds delayed. The on-chain /ws/trades stream is not included in the free tier and is not used here.
+
+A local, long-running Node.js 22+ bridge is provided at tools/fomo-bridge.mjs. It connects to the FOMO app-feed WebSocket, forwards structured alerts to the existing private /api/signals/ingest endpoint, preserves the original payload and provider timestamp, forwards explicit wallet fields only when present, reconnects with backoff and batches ingestion. It never places orders, signs transactions or accesses wallet keys.
+
+Setup:
+1. Create a free API key at https://fomoapi.io/ and review its current pricing/terms. This is a third-party, unofficial data service, not an FOMO-owned API.
+2. Add SIGNAL_INGEST_SECRET to the Vercel project environment variables (use a new strong random secret, not a key shared in chat).
+3. In the local WSL shell, set FOMO_API_KEY and the same SIGNAL_INGEST_SECRET, then run: node tools/fomo-bridge.mjs
+4. Keep the local machine and process running for continuous capture. Do not commit .env files or API keys.
+
+Example shell setup (enter secrets locally, not in GitHub):
+- export FOMO_API_KEY='your-local-key'
+- export SIGNAL_INGEST_SECRET='same-secret-configured-in-vercel'
+- node tools/fomo-bridge.mjs
+
+The app-feed is not a complete on-chain trade tape: FOMO's published feed can omit events and may apply large-activity thresholds. Missing wallet fields remain missing. The free stream becomes 15 seconds delayed after its first 7 days; the paid on-chain feed is intentionally excluded. An Android notification-listener/Tasker bridge remains a fallback if the third-party feed is not acceptable, but notification text is less structured and should be treated as an alert observation rather than verified trade data.
