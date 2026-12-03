@@ -81,3 +81,18 @@ For each alert, measure subsequent 5m/15m/1h/6h/24h returns, max adverse/favoura
 - SIGNAL_INGEST_SECRET (recommended separate secret for external signal forwarding)
 
 Never expose service-role keys or ingestion secrets in browser bundles.
+
+## Free public discovery capture
+
+`GET /api/cron/public-signal-capture` is protected by `Authorization: Bearer <CRON_SECRET>` and is scheduled once daily at 14:00 UTC. It makes three sequential keyless DexScreener requests:
+- latest token profiles;
+- latest token boosts;
+- top token boosts.
+
+It stores the original provider item privately, with a content hash and a deterministic event key. Repeated identical observations are deduplicated; changed payloads create a new observation. This is a daily discovery snapshot, not continuous trade surveillance. DexScreener public endpoints are rate-limited; the collector intentionally uses only three calls per run and does not retry aggressively.
+
+## Pump.fun official free API option
+
+Pump.fun now documents a read-only developer API for approved teams. Access is free after applying and receiving approval, uses a server-side bearer key, and includes public profiles, follow graph, callouts/content, leaderboards and wallet positions. Default documented budget is 2 requests/second with a 120-request bucket and 50,000 successful requests/day. Do not place a Pump.fun key in browser code. Once a key is approved, add it as the Vercel environment variable `PUMP_API_KEY`; the Pump.fun callout stream is the preferred next adapter. Until then, MEMECYCLE does not claim to ingest FOMO or Pump.fun in-app notifications automatically.
+
+Source: https://docs.pump.fun/ and https://docs.pump.fun/limits-and-headers/
