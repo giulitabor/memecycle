@@ -61,7 +61,7 @@ export default async function handler(req, res) {
       resolved++;
     }
 
-    const metricsResponse = await db("mc_forecast_trials?select=model_version,subject_type,horizon_hours,probability_up,probability_down,probability_flat,outcome_label,brier_score&status=eq.resolved&visibility=eq.public&limit=5000");
+    const metricsResponse = await db("mc_forecast_trials?select=model_version,subject_type,horizon_hours,probability_up,probability_down,probability_flat,outcome_label,brier_score&status=eq.resolved&limit=5000");
     let metricsWritten = 0;
     if (metricsResponse.ok) {
       const trials = await metricsResponse.json();
@@ -84,7 +84,7 @@ export default async function handler(req, res) {
         const baseline = rows.reduce((s,t)=>s+prior.reduce((z,p,i)=>z+(p-(["up","down","flat"][i]===t.outcome_label?1:0))**2,0)/3,0)/rows.length;
         const upBins = rows.map(t=>({p:Number(t.probability_up),y:t.outcome_label==="up"?1:0})).filter(x=>Number.isFinite(x.p));
         const calibration = upBins.length ? upBins.reduce((s,x)=>s+Math.abs(x.p-x.y),0)/upBins.length : null;
-        const write = await db("mc_forecast_model_metrics", { method:"POST", headers:{prefer:"return=minimal"}, body:JSON.stringify({model_version,subject_type,horizon_hours:Number(horizon),sample_count:rows.length,directional_accuracy:accuracy,brier_score:brier,baseline_brier_score:baseline,calibration_error:calibration,metrics:{evaluation:"public resolved trials only",up_probability_mae:calibration}})});
+        const write = await db("mc_forecast_model_metrics", { method:"POST", headers:{prefer:"return=minimal"}, body:JSON.stringify({model_version,subject_type,horizon_hours:Number(horizon),sample_count:rows.length,directional_accuracy:accuracy,brier_score:brier,baseline_brier_score:baseline,calibration_error:calibration,visibility:"private",metrics:{evaluation:"resolved trials only; private research ledger",up_probability_mae:calibration}})});
         if (write.ok) metricsWritten++;
       }
     }
