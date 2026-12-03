@@ -138,11 +138,52 @@ export default async function handler(req, res) {
       }
     }
     const studiesWritten = await write("mc_event_study_results",studyRows,"signal_id,horizon_hours,methodology_version");
+    const resolvedResponse = await db("mc_event_study_results?select=event_type,horizon_hours,return_pct,max_favourable_pct,max_adverse_pct,liquidity_change_pct&status=eq.resolved&methodology_version=eq." + VERSION + "&limit=10000");
+    if (!resolvedResponse.ok) throw new Error("Could not read resolved event studies: HTTP " + resolvedResponse.status);
+    const resolvedStudies = await resolvedResponse.json();
+    const pooled = new Map();
+    for (const row of resolvedStudies) {
+      const h=Number(row.horizon_hours);
+      if(!pooled.has(h))pooled.set(h,[]);
+      if(num(row.return_pct)!=null)pooled.get(h).push(num(row.return_pct));
+    }
+    const grouped = new Map();
+    for (const row of resolvedStudies) {
+      const key=row.event_type+"|"+row.horizon_hours;
+      if(!grouped.has(key))grouped.set(key,[]);
+      grouped.get(key).push(row);
+    }
+    const performanceRows=[];
+    const median=values=>{const a=[...values].sort((x,y)=>x-y);if(!a.length)return null;const m=Math.floor(a.length/2);return a.length%2?a[m]:(a[m-1]+a[m])/2;};
+    for(const [key,rows] of grouped){
+      const [event_type,horizonText]=key.split("|"),horizon_hours=Number(horizonText);
+      const returns=rows.map(r=>num(r.return_pct)).filter(v=>v!=null);
+      const favourable=rows.map(r=>num(r.max_favourable_pct)).filter(v=>v!=null);
+      const adverse=rows.map(r=>num(r.max_adverse_pct)).filter(v=>v!=null);
+      const liquidity=rows.map(r=>num(r.liquidity_change_pct)).filter(v=>v!=null);
+      const baseline=pooled.get(horizon_hours)||[];
+      const baselineRate=baseline.length?baseline.filter(v=>v>0).length/baseline.length:null;
+      const positiveRate=returns.length?returns.filter(v=>v>0).length/returns.length:null;
+      const enough=returns.length>=30;
+      performanceRows.push({
+        event_type,horizon_hours,sample_count:returns.length,
+        positive_return_rate:enough?positiveRate:null,
+        mean_return_pct:enough?returns.reduce((s,v)=>s+v,0)/returns.length:null,
+        median_return_pct:enough?median(returns):null,
+        mean_max_favourable_pct:enough&&favourable.length?favourable.reduce((s,v)=>s+v,0)/favourable.length:null,
+        mean_max_adverse_pct:enough&&adverse.length?adverse.reduce((s,v)=>s+v,0)/adverse.length:null,
+        mean_liquidity_change_pct:enough&&liquidity.length?liquidity.reduce((s,v)=>s+v,0)/liquidity.length:null,
+        pooled_alert_baseline_positive_rate:enough?baselineRate:null,
+        lift_vs_pooled_alert_baseline:enough&&baselineRate!=null?positiveRate-baselineRate:null,
+        status:enough?"measured":"insufficient_sample",methodology_version:VERSION
+      });
+    }
+    const performanceGroupsWritten=await write("mc_event_study_metrics",performanceRows,"event_type,horizon_hours,methodology_version");
     return res.status(200).json({
       wallet_activity_events:walletEvents.length,wallet_tokens_analysed:walletGroups.size,
       wallet_metrics_written:walletMetricsWritten,low_confidence_cluster_edges_written:clusterEdgesWritten,
-      alert_signals_considered:signals.length,market_snapshots_read:snapshots.length,event_study_rows_written:studiesWritten,
-      event_study_horizons_hours:HORIZONS,excluded_intraday_horizons:[1,6],
+      alert_signals_considered:signals.length,market_snapshots_read:snapshots.length,event_study_rows_written:studiesWritten,event_performance_groups_written:performanceGroupsWritten,
+      event_study_horizons_hours:HORIZONS,excluded_intraday_horizons:[1,6],minimum_performance_sample:30,
       note:"Wallet clustering uses explicit shared-funder evidence only and is low confidence. Event studies are coarse snapshot studies, not tick-level execution simulations. No wallet-level conclusions are possible until real swap events are ingested."
     });
   } catch (error) {
