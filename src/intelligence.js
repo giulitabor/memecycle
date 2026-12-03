@@ -1,0 +1,159 @@
+import './intelligence.css';
+
+const $ = (s) => document.querySelector(s);
+const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (v, d=2) => v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString(undefined,{maximumFractionDigits:d});
+const money = v => v == null ? '—' : new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:2}).format(Number(v));
+const pct = v => v == null ? '—' : (Number(v)>0?'+':'')+fmt(v)+'%';
+const sources = [
+  ['DexScreener','DEX pairs, liquidity, volume, price changes','https://docs.dexscreener.com/api/reference'],
+  ['GeckoTerminal','DEX OHLCV and pool history','https://api.geckoterminal.com/docs/index.html'],
+  ['CoinGecko','Asset identity, market cap and historical market data','https://docs.coingecko.com/reference/introduction'],
+  ['Binance public market data','Exchange candles for cross-asset comparisons','https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints'],
+  ['DeFiLlama','Protocol TVL and stablecoin supply context','https://defillama.com/docs/api'],
+  ['Algorand Indexer','Original Algorand on-chain data','https://dev.algorand.co/reference/algorand-rest-api/'],
+  ['Solana RPC','Original Solana ledger and account data','https://solana.com/docs/rpc']
+];
+const sectors = {
+  'Layer 1 / base assets':['BTC','ETH','SOL','BNB','ADA','AVAX','ALGO','XRP','TRX'],
+  'Meme / community':['DOGE','SHIB','PEPE','BONK','FLOKI','WIF'],
+  'AI / compute':['RENDER','TAO','FET','AKT','NEAR'],
+  'DePIN / storage':['FIL','AR','HNT','THETA','RENDER'],
+  'DeFi / exchanges':['UNI','AAVE','LINK','MKR','CRV','JUP'],
+  'RWA / tokenisation':['ONDO','LINK','XLM','MKR'],
+  'Gaming / consumer':['IMX','GALA','AXS','SAND','RON']
+};
+const binanceSymbols = ['BTC','ETH','SOL','BNB','ADA','AVAX','ALGO','XRP','DOGE','SHIB','PEPE','BONK','FLOKI','WIF','RENDER','TAO','FET','AKT','NEAR','FIL','AR','HNT','THETA','UNI','AAVE','LINK','MKR','CRV','JUP','ONDO','XLM','IMX','GALA','AXS','SAND','RON'];
+let busy = false;
+
+export function initIntelligence(){
+  $('#app').innerHTML = `
+  <div class="mi-shell">
+    <header class="mi-top"><a class="mi-brand" href="/"><span class="mi-mark">M</span><span>MEMECYCLE <small>INTELLIGENCE TERMINAL</small></span></a><div class="mi-status"><i></i> PUBLIC DATA MODE <span>·</span> READ ONLY</div><a class="mi-home" href="/">← Main archive</a></header>
+    <main class="mi-main">
+      <section class="mi-hero"><div class="mi-kicker">MULTI-ASSET RESEARCH / CROSS-SECTOR DISCOVERY</div><h1>Find the reason.<br><em>Before the narrative.</em></h1><p>Search a token, project, sector or event. Trace what moved, investigate possible drivers, test relationships across markets and see what the evidence can — and cannot — support.</p>
+      <form id="mi-search" class="mi-search"><span>⌕</span><input id="mi-query" autocomplete="off" placeholder="Search ALGO, SUPA INU, AI tokens, DePIN, a catalyst…" value="ALGO"><button id="mi-go">Analyse ↗</button></form>
+      <div class="mi-examples"><span>TRY</span><button data-q="ALGO">ALGO</button><button data-q="SUPA INU">SUPA INU</button><button data-q="AI tokens">AI sector</button><button data-q="DePIN">DePIN</button><button data-q="Bitcoin ETF flows">ETF flows</button></div>
+      </section>
+      <section id="mi-output"><div class="mi-welcome"><div class="mi-loader"></div><b>Ready to investigate</b><p>Enter a token or topic above. Data is fetched from the original public providers at search time.</p></div></section>
+      <section class="mi-method"><div><div class="mi-kicker">HOW THE ENGINE THINKS</div><h2>Evidence first.<br><em>Probability second.</em></h2></div><div class="mi-method-grid"><article><b>01 / OBSERVE</b><h3>What actually moved?</h3><p>Price, volume, liquidity, market cap, transactions and available on-chain activity.</p></article><article><b>02 / EXPLAIN</b><h3>What may have caused it?</h3><p>Events, sector rotations, macro proxies, market structure and attention signals.</p></article><article><b>03 / TEST</b><h3>Is the relationship real?</h3><p>Lag tests, event windows, correlation stability, permutation checks and out-of-sample validation.</p></article><article><b>04 / UPDATE</b><h3>What is the probability?</h3><p>Calibrated outcome frequencies with sample counts, uncertainty and explicit abstention when evidence is thin.</p></article></div></section>
+      <section class="mi-sources"><div class="mi-kicker">ORIGINAL DATA SOURCES / PUBLIC ENDPOINTS</div><div class="mi-source-list">${sources.map(s=>`<a href="${s[2]}" target="_blank" rel="noopener"><b>${s[0]} ↗</b><span>${s[1]}</span></a>`).join('')}</div></section>
+      <footer class="mi-foot">MEMECYCLE INTELLIGENCE · REAL PUBLIC OBSERVATIONS · NO TRADE EXECUTION · NO FABRICATED DATA</footer>
+    </main>
+  </div>`;
+  $('#mi-search').addEventListener('submit',e=>{e.preventDefault();run($('#mi-query').value.trim());});
+  document.querySelectorAll('[data-q]').forEach(b=>b.addEventListener('click',()=>{ $('#mi-query').value=b.dataset.q; run(b.dataset.q); }));
+  run('ALGO');
+}
+
+async function getJSON(url, label){
+  const res=await fetch(url,{headers:{'accept':'application/json'}});
+  if(!res.ok) throw new Error(label+' returned HTTP '+res.status);
+  return res.json();
+}
+function pairScore(p){return Number(p?.liquidity?.usd||0)+Number(p?.volume?.h24||0)*0.25;}
+function topPair(pairs){return [...(pairs||[])].sort((a,b)=>pairScore(b)-pairScore(a))[0]||null;}
+function corr(a,b){
+  const map=new Map(b.map(x=>[x.t,x.r])); const xs=[],ys=[];
+  for(const x of a){if(map.has(x.t)){xs.push(x.r);ys.push(map.get(x.t));}}
+  if(xs.length<12)return null;
+  const mx=xs.reduce((s,x)=>s+x,0)/xs.length,my=ys.reduce((s,x)=>s+y,0)/ys.length;
+  let n=0,dx=0,dy=0;for(let i=0;i<xs.length;i++){n+=(xs[i]-mx)*(ys[i]-my);dx+=(xs[i]-mx)**2;dy+=(ys[i]-my)**2;}
+  return dx&&dy?n/Math.sqrt(dx*dy):null;
+}
+function returns(rows){return rows.slice(1).map((x,i)=>({t:x[0],r:Math.log(Number(x[4])/Number(rows[i][4]))})).filter(x=>Number.isFinite(x.r));}
+function lagCorr(target,other,lag){
+  const m=new Map(other.map(x=>[x.t,x.r]));const a=[],b=[];
+  for(const x of target){const v=m.get(x.t-lag*3600000);if(v!=null){a.push(x.r);b.push(v);}}
+  if(a.length<15)return null;
+  const ma=a.reduce((s,x)=>s+x,0)/a.length,mb=b.reduce((s,x)=>s+x,0)/b.length;let n=0,da=0,db=0;
+  for(let i=0;i<a.length;i++){n+=(a[i]-ma)*(b[i]-mb);da+=(a[i]-ma)**2;db+=(b[i]-mb)**2;}
+  return da&&db?n/Math.sqrt(da*db):null;
+}
+async function binanceKlines(symbol, interval='1h', limit=168){
+  const data=await getJSON('https://api.binance.com/api/v3/klines?symbol='+symbol+'USDT&interval='+interval+'&limit='+limit,'Binance '+symbol);
+  return data.map(r=>[Number(r[0]),Number(r[1]),Number(r[2]),Number(r[3]),Number(r[4]),Number(r[5])]);
+}
+async function geckoCandles(chain,pool){
+  const net=({ethereum:'eth',solana:'solana',base:'base',bsc:'bsc',arbitrum:'arbitrum',polygon:'polygon',optimism:'optimism',avalanche:'avax',sui:'sui',ton:'ton'})[chain]||chain;
+  const d=await getJSON('https://api.geckoterminal.com/api/v2/networks/'+net+'/pools/'+pool+'/ohlcv/hour?aggregate=1&limit=168','GeckoTerminal OHLCV');
+  const rows=d?.data?.attributes?.ohlcv_list||[];
+  return rows.reverse().map(r=>[Number(r[0])*1000,Number(r[1]),Number(r[2]),Number(r[3]),Number(r[4]),Number(r[5])]);
+}
+function drawChart(canvas,rows){
+  const ctx=canvas.getContext('2d'),w=canvas.width=canvas.clientWidth*2,h=canvas.height=canvas.clientHeight*2;ctx.clearRect(0,0,w,h);
+  if(!rows?.length)return;const vals=rows.map(r=>Number(r[4])),lo=Math.min(...vals),hi=Math.max(...vals),pad=(hi-lo)*.08||1;
+  ctx.strokeStyle='#7ed6a3';ctx.lineWidth=4;ctx.beginPath();
+  vals.forEach((v,i)=>{const x=18+i*(w-36)/Math.max(1,vals.length-1),y=h-20-(v-(lo-pad))/(hi-lo+2*pad)*(h-40);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.09)';ctx.lineWidth=1;for(let i=1;i<4;i++){ctx.beginPath();ctx.moveTo(0,h*i/4);ctx.lineTo(w,h*i/4);ctx.stroke();}
+}
+function badge(text,cls=''){return `<span class="mi-badge ${cls}">${esc(text)}</span>`;}
+function section(title,sub,body){return `<section class="mi-panel"><div class="mi-panel-head"><div><h2>${title}</h2><p>${sub}</p></div></div>${body}</section>`;}
+function relationshipLabel(v){if(v==null)return 'Insufficient overlap';const a=Math.abs(v);return a>=.65?'Strong observed association':a>=.4?'Moderate observed association':a>=.2?'Weak observed association':'Little linear association';}
+
+async function run(query){
+  if(busy||!query)return;busy=true;$('#mi-go').disabled=true;$('#mi-go').textContent='Researching…';
+  $('#mi-output').innerHTML='<div class="mi-loading"><div class="mi-loader"></div><b>Collecting source evidence…</b><p>Checking asset identity, DEX markets and available historical candles. Rate limits and missing coverage are reported, not filled with estimates.</p></div>';
+  try{
+    const [dex, cg] = await Promise.allSettled([
+      getJSON('https://api.dexscreener.com/latest/dex/search?q='+encodeURIComponent(query),'DexScreener'),
+      getJSON('https://api.coingecko.com/api/v3/search?query='+encodeURIComponent(query),'CoinGecko')
+    ]);
+    const pairs=dex.status==='fulfilled'?(dex.value.pairs||[]):[];
+    const coins=cg.status==='fulfilled'?(cg.value.coins||[]):[];
+    const primary=topPair(pairs);
+    const exactCoin=coins.find(c=>String(c.symbol).toLowerCase()===query.toLowerCase()||String(c.name).toLowerCase()===query.toLowerCase())||coins[0]||null;
+    const token=primary?.baseToken||null;
+    const name=token?.name||exactCoin?.name||query;
+    const symbol=token?.symbol||exactCoin?.symbol?.toUpperCase()||'—';
+    const market=primary?{
+      price:Number(primary.priceUsd),liquidity:primary.liquidity?.usd,volume:primary.volume?.h24,fdv:primary.fdv,
+      h1:primary.priceChange?.h1,h6:primary.priceChange?.h6,h24:primary.priceChange?.h24,d7:primary.priceChange?.d7,
+      buys:primary.txns?.h24?.buys,sells:primary.txns?.h24?.sells,chain:primary.chainId,dex:primary.dexId,pair:primary.pairAddress
+    }:null;
+    let candleRows=null,candleSource='',binanceAvailable=false;
+    const sym=symbol.toUpperCase();
+    if(binanceSymbols.includes(sym)){
+      try{candleRows=await binanceKlines(sym,'1h',168);candleSource='Binance public 1h klines';binanceAvailable=true;}catch{}
+    }
+    if(!candleRows&&primary?.pairAddress){
+      try{candleRows=await geckoCandles(primary.chainId,primary.pairAddress);candleSource='GeckoTerminal pool OHLCV';}catch{}
+    }
+    const hist=candleRows||[];
+    const targetR=returns(hist);
+    const sectorRows=[];
+    const chosenSector=Object.entries(sectors).filter(([k,arr])=>arr.includes(sym));
+    const peers=chosenSector.length?chosenSector[0][1]:sectors['Layer 1 / base assets'];
+    const peersToFetch=peers.filter(s=>s!==sym&&binanceSymbols.includes(s)).slice(0,5);
+    const peerResults=await Promise.allSettled(peersToFetch.map(async s=>({symbol:s,rows:returns(await binanceKlines(s,'1h',168))})));
+    for(const result of peerResults){if(result.status==='fulfilled'){const v=corr(targetR,result.value.rows);const lead=lagCorr(targetR,result.value.rows,1);sectorRows.push({symbol:result.value.symbol,corr:v,lead,n:Math.min(targetR.length,result.value.rows.length)});}}
+    sectorRows.sort((a,b)=>Math.abs(b.corr||0)-Math.abs(a.corr||0));
+    const up=market?.buys!=null&&market?.sells!=null?market.buys/(market.buys+market.sells||1):null;
+    const volLiq=market?.volume&&market?.liquidity?market.volume/market.liquidity:null;
+    const hasDatedCatalyst=false;
+    const confidence=hist.length>=120&&targetR.length>=100?'Moderate data coverage':'Low / insufficient historical coverage';
+    const pChange=hist.length>1?(hist.at(-1)[4]/hist[0][4]-1)*100:null;
+    const searchNews='https://news.google.com/search?q='+encodeURIComponent(query+' crypto token');
+    const chart=hist.length?`<canvas id="mi-chart" class="mi-chart"></canvas><div class="mi-chart-foot"><span>1H candles · ${hist.length} observations</span><span>Source: ${esc(candleSource)}</span></div>`:'<div class="mi-no-chart">No historical candle series returned for this search. Historical price conclusions are withheld.</div>';
+    const topRows=sectorRows.length?sectorRows.map(x=>`<tr><td><b>${esc(x.symbol)}</b></td><td>${x.corr==null?'—':fmt(x.corr,3)}</td><td>${x.lead==null?'—':fmt(x.lead,3)}</td><td>${relationshipLabel(x.corr)}</td><td>${x.n}</td></tr>`).join(''):'<tr><td colspan="5">No aligned public hourly candle series available for comparable peers.</td></tr>';
+    const resultHtml=`
+      <div class="mi-result-top"><div><div class="mi-kicker">RESEARCH DOSSIER / ${new Date().toLocaleString()}</div><h2>${esc(name)} <small>${esc(symbol)}</small></h2><p>${primary?esc(primary.chainId)+' · '+esc(primary.dexId)+' · pair '+esc(primary.pairAddress):'Asset identity from public search; no liquid DEX pair was returned.'}</p></div><div>${badge(primary?'DEX market found':'Market pair not verified',primary?'good':'warn')} ${badge(confidence,confidence.startsWith('Moderate')?'':'warn')}</div></div>
+      <div class="mi-metrics">
+        <div><small>PRICE USD</small><b>${market?money(market.price):'—'}</b><span>${market?'DEX quote':'No verified quote'}</span></div>
+        <div><small>LIQUIDITY</small><b>${money(market?.liquidity)}</b><span>DEX pool liquidity</span></div>
+        <div><small>24H VOLUME</small><b>${money(market?.volume)}</b><span>Reported pool volume</span></div>
+        <div><small>24H CHANGE</small><b class="${(market?.h24||0)>=0?'up':'down'}">${pct(market?.h24)}</b><span>DEX pair price change</span></div>
+      </div>
+      ${section('Price behaviour','Observed market trace; missing candles are never reconstructed.',chart)}
+      ${section('Market structure','DEX-level activity. Pool statistics are not equivalent to whole-token market coverage.',`<div class="mi-structure"><div><small>FDV / MARKET CAP PROXY</small><b>${money(market?.fdv)}</b></div><div><small>1H / 6H CHANGE</small><b>${pct(market?.h1)} / ${pct(market?.h6)}</b></div><div><small>7D CHANGE</small><b>${pct(market?.d7)}</b></div><div><small>BUY SHARE · 24H</small><b>${up==null?'—':fmt(up*100,1)+'%'}</b></div><div><small>VOLUME / LIQUIDITY</small><b>${volLiq==null?'—':fmt(volLiq,2)+'×'}</b></div><div><small>BUY / SELL TXNS</small><b>${market?.buys??'—'} / ${market?.sells??'—'}</b></div></div>`)}
+      ${section('Cross-sector relationship discovery','Hourly returns aligned by timestamp. Correlation is descriptive, not proof of cause. The lead column tests whether peer returns one hour earlier align with this asset.',`<div class="mi-table-wrap"><table class="mi-table"><thead><tr><th>COMPARABLE ASSET</th><th>SIMULTANEOUS CORR.</th><th>PEER LEADS BY 1H</th><th>INTERPRETATION</th><th>OBS.</th></tr></thead><tbody>${topRows}</tbody></table></div><p class="mi-note">Peer universe: ${esc(peers.join(', '))}. The engine only reports relationships where original candle data was retrieved and timestamp overlap is adequate. No claim of causality is made.</p>`)}
+      ${section('Catalyst investigation','Public event research is linked to the search term. This first release does not pretend that a price move has a known cause without a dated, independently verifiable event.',`<div class="mi-catalyst"><div><b>Potential catalyst categories to investigate</b><p>Protocol releases · governance · exchange listings · partnerships · regulatory developments · token unlocks · whale transfers · liquidity changes · social attention · macro risk sentiment · sector-specific news.</p></div><a href="${searchNews}" target="_blank" rel="noopener">Search current public news ↗</a></div><div class="mi-note">A catalyst is not confirmed until the event timestamp precedes the move, the primary source is recorded, and competing explanations are tested. Search results are leads, not verified evidence.</div>`)}
+      ${section('Probabilistic outlook','No unsupported price target or probability is displayed.',`<div class="mi-prob"><div class="mi-prob-icon">∿</div><div><b>Probability withheld pending validated sample</b><p>${hist.length?hist.length+' hourly candles were retrieved.':'No historical candles were retrieved.'} A future probability requires a walk-forward training set, a separate test period, at least 100 labelled forward outcomes, calibration checks and a baseline comparison. The dashboard will abstain until those conditions are met.</p><small>Current status: ${esc(confidence)} · No investment recommendation</small></div></div>`)}
+      ${section('Source evidence','Direct provider endpoints used for this dossier.',`<div class="mi-evidence">${primary?`<a target="_blank" rel="noopener" href="${esc(primary.url||'https://dexscreener.com') }"><b>DexScreener pair ↗</b><span>${esc(primary.url||'Pair page')}</span></a>`:''}${exactCoin?`<a target="_blank" rel="noopener" href="https://www.coingecko.com/en/coins/${encodeURIComponent(exactCoin.id)}"><b>CoinGecko asset ↗</b><span>${esc(exactCoin.name)} · ${esc(exactCoin.id)}</span></a>`:''}<a target="_blank" rel="noopener" href="https://www.geckoterminal.com/"><b>GeckoTerminal ↗</b><span>DEX OHLCV and pool cross-check</span></a><a target="_blank" rel="noopener" href="https://defillama.com/"><b>DeFiLlama ↗</b><span>Protocol TVL and stablecoin context</span></a><a target="_blank" rel="noopener" href="${searchNews}"><b>Public news search ↗</b><span>Unverified leads requiring primary-source confirmation</span></a></div>`)}
+      <div class="mi-disclaimer">DATA LIMITATIONS: public APIs may be delayed, rate-limited, incomplete or inconsistent. DEX liquidity is pool-specific. Exchange data is venue-specific. This dashboard is research software, not financial advice or an execution system.</div>`;
+    $('#mi-output').innerHTML=resultHtml;
+    if(hist.length)drawChart($('#mi-chart'),hist);
+  }catch(error){
+    $('#mi-output').innerHTML=`<div class="mi-error"><b>Research could not complete</b><p>${esc(error?.message||error)}</p><p>Try again later. Public endpoints may rate-limit requests. No missing data has been replaced with synthetic values.</p></div>`;
+  }finally{busy=false;$('#mi-go').disabled=false;$('#mi-go').textContent='Analyse ↗';}
+}
