@@ -46,10 +46,51 @@ export function initIntelligence(){
   run('ALGO');
 }
 
-async function getJSON(url, label){
-  const res=await fetch(url,{headers:{'accept':'application/json'}});
-  if(!res.ok) throw new Error(label+' returned HTTP '+res.status);
-  return res.json();
+// Conservative per-provider pacing and browser cache keep public endpoints within free-use budgets.
+const requestPacing = new Map();
+const requestQueues = new Map();
+const cacheRead = key => { try { const raw=localStorage.getItem(key); if(!raw)return null; const item=JSON.parse(raw); return item && item.expires>Date.now()?item.value:null; } catch { return null; } };
+const cacheWrite = (key,value,ttl) => { try { localStorage.setItem(key,JSON.stringify({expires:Date.now()+ttl,value})); } catch {} };
+async function pacedFetch(url, label) {
+  const host=new URL(url).hostname;
+  const gaps={'api.coingecko.com':11000,'api.geckoterminal.com':3200,'api.dexscreener.com':1100,'api.binance.com':300};
+  const gap=gaps[host]||1500;
+  const previous=requestQueues.get(host)||Promise.resolve();
+  let release;
+  const turn=new Promise(resolve=>{release=resolve;});
+  requestQueues.set(host,previous.then(()=>turn));
+  await previous;
+  try {
+    let last;
+    for(let attempt=0;attempt<3;attempt++){
+      const wait=Math.max(0,(requestPacing.get(host)||0)-Date.now());
+      if(wait) await new Promise(resolve=>setTimeout(resolve,wait));
+      requestPacing.set(host,Date.now()+gap);
+      try {
+        const response=await fetch(url,{headers:{accept:'application/json'},signal:AbortSignal.timeout(15000)});
+        if(response.ok)return await response.json();
+        last=new Error(label+' returned HTTP '+response.status);
+        if(response.status!==429&&response.status<500)throw last;
+        if(attempt<2)await new Promise(resolve=>setTimeout(resolve,response.status===429?5000*(attempt+1):1200*(attempt+1)));
+      } catch(error) {
+        last=error;
+        if(attempt===2)break;
+        if(/HTTP 4\d\d/.test(String(error?.message||''))&&!/HTTP 429/.test(String(error?.message||'')))throw error;
+        await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
+      }
+    }
+    throw last||new Error(label+' request failed');
+  } finally { release(); }
+}
+async function getJSON(url, label, ttlMs){
+  const host=new URL(url).hostname;
+  const ttl=ttlMs??(host==='api.binance.com'||host==='api.geckoterminal.com'?300000:host==='api.coingecko.com'?300000:60000);
+  const key='mc-research:'+url;
+  const cached=cacheRead(key);
+  if(cached!==null)return cached;
+  const data=await pacedFetch(url,label);
+  cacheWrite(key,data,ttl);
+  return data;
 }
 function pairScore(p){return Number(p?.liquidity?.usd||0)+Number(p?.volume?.h24||0)*0.25;}
 function topPair(pairs){return [...(pairs||[])].sort((a,b)=>pairScore(b)-pairScore(a))[0]||null;}
@@ -158,7 +199,7 @@ async function run(query){
     });
     const matchingPairs=exactPairs.length?exactPairs:fuzzyPairs;
     const primary=matchingPairs.length?topPair(matchingPairs):null;
-    const exactCoin=coins.find(c=>String(c.symbol).toLowerCase()===query.toLowerCase()||String(c.name).toLowerCase()===query.toLowerCase())||coins[0]||null;
+    const exactCoin=coins.find(c=>String(c.symbol).toLowerCase()===query.toLowerCase()||String(c.name).toLowerCase()===query.toLowerCase())||coins.find(c=>String(c.name||'').toLowerCase().includes(normalizedQuery)&&normalizedQuery.length>=4)||null;
     const token=primary?.baseToken||null;
     const name=token?.name||exactCoin?.name||query;
     const symbol=token?.symbol||exactCoin?.symbol?.toUpperCase()||'—';
@@ -202,6 +243,7 @@ async function run(query){
     if(pairAgeHours!=null&&pairAgeHours<24)marketFlags.push({level:'warn',title:'Very new trading pair',detail:'The selected pair is less than 24 hours old. Early price and volume history is especially unstable.'});
     if(market?.fdv&&market?.liquidity&&market.fdv/market.liquidity>1000)marketFlags.push({level:'warn',title:'High FDV-to-pool-liquidity ratio',detail:'FDV is over 1,000 times reported pool liquidity. FDV is not realised value and the pool may not support large exits.'});
     if(!marketFlags.length)marketFlags.push({level:'info',title:'No basic threshold flags triggered',detail:'This is not a token safety audit. Contract authority, holder concentration, wallet links and liquidity withdrawal risks remain untested.'});
+    const flagHtml=marketFlags.map(f=>'<div class="mi-flag '+esc(f.level)+'"><b>'+esc(f.title)+'</b><p>'+esc(f.detail)+'</p></div>').join('');
     const hasDatedCatalyst=false;
     const confidence=hist.length>=120&&targetR.length>=100?'Moderate data coverage':'Low / insufficient historical coverage';
     const pChange=hist.length>1?(hist.at(-1)[4]/hist[0][4]-1)*100:null;
