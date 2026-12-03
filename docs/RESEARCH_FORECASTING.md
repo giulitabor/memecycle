@@ -89,7 +89,7 @@ Never expose service-role keys or ingestion secrets in browser bundles.
 - latest token boosts;
 - top token boosts.
 
-It stores the original provider item privately, with a content hash and a deterministic event key. Repeated identical observations are deduplicated; changed payloads create a new observation. This is a daily discovery snapshot, not continuous trade surveillance. DexScreener public endpoints are rate-limited; the collector intentionally uses only three calls per run and does not retry aggressively.
+It stores the original provider item privately, with a content hash and a deterministic event key. Repeated identical observations are deduplicated; changed payloads create a new observation. This is a daily discovery snapshot, not continuous trade surveillance. DexScreener public endpoints are rate-limited; the collector uses three discovery calls plus up to three batched snapshot calls per run, with no aggressive retry loop.
 
 ## Pump.fun official free API option
 
@@ -114,7 +114,7 @@ The daily research evaluator builds wallet metrics from the preceding 30 days:
 - a cluster-adjusted lower-bound estimate based on shared explicit funder addresses;
 - top wallet buy-size share where USD amounts exist.
 
-Shared-funder links are deliberately labelled low confidence. Exchange hot wallets, relayers and common services can create false links. The result is not a count of unique people and does not prove a coordinated bundle. Until a real swap-event feed is connected, the wallet metrics will be empty or unavailable; the DexScreener profile/boost collector does not provide executed buyer activity.
+Shared-funder links are deliberately labelled low confidence. Exchange hot wallets, relayers and common services can create false links. The result is not a count of unique people and does not prove a coordinated bundle. Until the optional FOMO bridge or another real swap-event feed is configured, wallet metrics will be empty or unavailable; the DexScreener profile/boost collector does not provide executed buyer activity.
 
 ## Market snapshots and liquidity changes
 
