@@ -84,7 +84,7 @@ export default async function handler(req, res) {
         const baseline = rows.reduce((s,t)=>s+prior.reduce((z,p,i)=>z+(p-(["up","down","flat"][i]===t.outcome_label?1:0))**2,0)/3,0)/rows.length;
         const upBins = rows.map(t=>({p:Number(t.probability_up),y:t.outcome_label==="up"?1:0})).filter(x=>Number.isFinite(x.p));
         const calibration = upBins.length ? upBins.reduce((s,x)=>s+Math.abs(x.p-x.y),0)/upBins.length : null;
-        const write = await db("mc_forecast_model_metrics", { method:"POST", headers:{prefer:"return=minimal"}, body:JSON.stringify({model_version,subject_type,horizon_hours:Number(horizon),sample_count:rows.length,directional_accuracy:accuracy,brier_score:brier,baseline_brier_score:baseline,calibration_error:calibration,visibility:"private",metrics:{evaluation:"resolved trials only; private research ledger",up_probability_mae:calibration}})});
+        const write = await db("mc_forecast_model_metrics?on_conflict=model_version,subject_type,horizon_hours", { method:"POST", headers:{prefer:"resolution=merge-duplicates,return=minimal"}, body:JSON.stringify({model_version,subject_type,horizon_hours:Number(horizon),sample_count:rows.length,directional_accuracy:accuracy,brier_score:brier,baseline_brier_score:baseline,calibration_error:calibration,visibility:"private",metrics:{evaluation:"resolved trials only; private research ledger",up_probability_mae:calibration}})});
         if (write.ok) metricsWritten++;
       }
     }
