@@ -28,6 +28,14 @@
     {
       "path": "/api/cron/public-signal-capture",
       "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/cron/market-snapshot",
+      "schedule": "20 14 * * *"
+    },
+    {
+      "path": "/api/cron/research-evaluate",
+      "schedule": "0 15 * * *"
     }
   ]
 }
