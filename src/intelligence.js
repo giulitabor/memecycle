@@ -250,8 +250,10 @@ async function run(query){
     const searchNews='https://news.google.com/search?q='+encodeURIComponent(query+' crypto token');
     const chart=hist.length?`<canvas id="mi-chart" class="mi-chart"></canvas><div class="mi-chart-foot"><span>1H candles · ${hist.length} observations</span><span>Source: ${esc(candleSource)}</span></div>`:'<div class="mi-no-chart">No historical candle series returned for this search. Historical price conclusions are withheld.</div>';
     const topRows=sectorRows.length?sectorRows.map(x=>`<tr><td><b>${esc(x.symbol)}</b></td><td>${x.corr==null?'—':fmt(x.corr,3)}</td><td>${x.lead==null?'—':fmt(x.lead,3)}</td><td>${x.bestLag==null?'—':(x.bestLag>0?x.bestLag+'h lead':x.bestLag<0?Math.abs(x.bestLag)+'h lag':'same hour')}</td><td>${x.stable?'Same sign in both halves':'Unstable / insufficient'}</td><td>${x.n}</td></tr>`).join(''):'<tr><td colspan="6">No aligned public hourly candle series available for comparable peers.</td></tr>';
+    const providerStatus=providerErrors.length?`<div class="mi-note">Partial data only — ${esc(providerErrors.join(' · '))}. Available sources are shown; failed sources were not filled or estimated.</div>`:'';
     const resultHtml=`
       <div class="mi-result-top"><div><div class="mi-kicker">RESEARCH DOSSIER / ${new Date().toLocaleString()}</div><h2>${esc(name)} <small>${esc(symbol)}</small></h2><p>${primary?esc(primary.chainId)+' · '+esc(primary.dexId)+' · pair '+esc(primary.pairAddress):'Asset identity from public search; no liquid DEX pair was returned.'}</p></div><div>${badge(primary?'DEX market found':'Market pair not verified',primary?'good':'warn')} ${badge(confidence,confidence.startsWith('Moderate')?'':'warn')}</div></div>
+      ${providerStatus}
       <div class="mi-metrics">
         <div><small>PRICE USD</small><b>${market?money(market.price):'—'}</b><span>${market?'DEX quote':'No verified quote'}</span></div>
         <div><small>LIQUIDITY</small><b>${money(market?.liquidity)}</b><span>DEX pool liquidity</span></div>
