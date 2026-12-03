@@ -1,3 +1,6 @@
+import { runResearchEvaluation } from "../../lib/research-evaluate.js";
+import { submitForecast } from "../../lib/forecast-submit.js";
+
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 export default async function handler(req, res) {
@@ -17,6 +20,10 @@ export default async function handler(req, res) {
   const db = (path, init = {}) => fetch(`${base.origin}/rest/v1/${path}`, { ...init, headers: { ...headers, ...(init.headers || {}) }, signal: AbortSignal.timeout(20000) });
 
   try {
+    if (req.method === "POST" && req.body?.action === "submit") {
+      const result = await submitForecast(db, req.body);
+      return res.status(202).json(result);
+    }
     const pendingResponse = await db("mc_forecast_trials?select=id,subject_key,subject_type,horizon_hours,model_version,probability_up,probability_down,probability_flat,feature_snapshot,target_at,confidence_level&status=eq.pending&target_at=lte." + encodeURIComponent(new Date().toISOString()) + "&order=target_at.asc&limit=100");
     if (!pendingResponse.ok) throw new Error("Could not read pending forecast trials: HTTP " + pendingResponse.status);
     const pending = await pendingResponse.json();
@@ -88,7 +95,8 @@ export default async function handler(req, res) {
         if (write.ok) metricsWritten++;
       }
     }
-    return res.status(200).json({ checked: pending.length, resolved, skipped, invalidated_for_missing_target_snapshot: invalidated, public_metric_groups_written: metricsWritten, note: "Forecasts are scored against the first observed market snapshot at or after their target time. Intraday forecasts require a snapshot within a strict target-time tolerance; missing target-time evidence is never replaced with the latest price." });
+    const research = await runResearchEvaluation(db);
+    return res.status(200).json({ checked: pending.length, resolved, skipped, invalidated_for_missing_target_snapshot: invalidated, forecast_metric_groups_written: metricsWritten, research, note: "Forecasts are scored against the first observed market snapshot at or after their target time. Intraday forecasts require a snapshot within a strict target-time tolerance; missing target-time evidence is never replaced with the latest price." });
   } catch (error) {
     return res.status(502).json({ error: "Forecast resolution failed.", detail: String(error).slice(0, 300) });
   }
