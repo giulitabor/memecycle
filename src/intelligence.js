@@ -103,7 +103,7 @@ function detectTopic(query){
     {name:'Meme / community',keys:['meme','memecoin','memecoins','meme tokens'],symbols:['DOGE','SHIB','PEPE','BONK','FLOKI','WIF']},
     {name:'Layer 1 / base assets',keys:['layer 1','layer one','l1 tokens','blockchain networks'],symbols:['BTC','ETH','SOL','BNB','ADA','AVAX','ALGO','XRP']}
   ];
-  return groups.find(g=>g.keys.some(k=>q===k||q.includes(k)))||null;
+  return groups.find(g=>g.keys.some(k=>k==='ai'?/(^|\W)ai(\W|$)/.test(q):(q===k||q.includes(k))))||null;
 }
 async function renderTopic(topic){
   const results=await Promise.allSettled(topic.symbols.map(async symbol=>({symbol,rows:await binanceKlines(symbol,'1h',48)})));
@@ -157,7 +157,7 @@ async function run(query){
     const targetR=returns(hist);
     const sectorRows=[];
     const chosenSector=Object.entries(sectors).filter(([k,arr])=>arr.includes(sym));
-    const peers=chosenSector.length?chosenSector[0][1]:sectors['Layer 1 / base assets'];
+    const peers=chosenSector.length?chosenSector[0][1]:(/inu|meme|doge|pepe/i.test(name+' '+query)?sectors['Meme / community']:['BTC','ETH','SOL','DOGE','RENDER','LINK']);
     const peersToFetch=peers.filter(s=>s!==sym&&binanceSymbols.includes(s)).slice(0,5);
     const peerResults=await Promise.allSettled(peersToFetch.map(async s=>({symbol:s,rows:returns(await binanceKlines(s,'1h',168))})));
     for(const result of peerResults){if(result.status==='fulfilled'){const v=corr(targetR,result.value.rows);const lead=lagCorr(targetR,result.value.rows,1);sectorRows.push({symbol:result.value.symbol,corr:v,lead,n:Math.min(targetR.length,result.value.rows.length)});}}
