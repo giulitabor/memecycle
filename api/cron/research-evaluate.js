@@ -28,7 +28,7 @@ export default async function handler(req, res) {
   try {
     const now = new Date();
     const since30 = new Date(now.getTime() - 30 * DAY).toISOString();
-    const walletResponse = await db("mc_wallet_activity?select=chain,mint,wallet_address,funder_wallet,creator_wallet,side,occurred_at,amount_usd&occurred_at=gte." + encodeURIComponent(since30) + "&order=occurred_at.desc&limit=10000");
+    const walletResponse = await db("mc_wallet_activity?select=chain,mint,wallet_address,funder_wallet,creator_wallet,side,occurred_at,amount_usd&occurred_at=gte." + encodeURIComponent(since30) + "&order=occurred_at.desc&limit=3000");
     if (!walletResponse.ok) throw new Error("Could not read wallet activity: HTTP " + walletResponse.status);
     const walletEvents = await walletResponse.json();
     const walletGroups = new Map();
@@ -59,7 +59,7 @@ export default async function handler(req, res) {
           const a = members[i] < members[j] ? members[i] : members[j];
           const b = members[i] < members[j] ? members[j] : members[i];
           union(a,b);
-          edgeRows.push({
+          if (edgeRows.length < 500) edgeRows.push({
             chain,mint,wallet_a:a,wallet_b:b,link_type:"shared_funder",confidence:"low",
             evidence:{ shared_funder:funder, interpretation:"Common funding source can be an exchange or service; not proof of common control." },
             first_observed_at:events.reduce((m,e)=>e.occurred_at<m?e.occurred_at:m,events[0].occurred_at),
@@ -88,7 +88,7 @@ export default async function handler(req, res) {
     const clusterEdgesWritten = await write("mc_wallet_cluster_edges",edgeRows,"chain,mint,wallet_a,wallet_b,link_type");
 
     const signalSince = new Date(now.getTime() - 9 * DAY).toISOString();
-    const signalResponse = await db("mc_research_signals?select=id,chain,mint,event_type,received_at,occurred_at,price_usd,liquidity_usd&mint=not.is.null&received_at=gte." + encodeURIComponent(signalSince) + "&order=received_at.desc&limit=500");
+    const signalResponse = await db("mc_research_signals?select=id,chain,mint,event_type,received_at,occurred_at,price_usd,liquidity_usd&mint=not.is.null&received_at=gte." + encodeURIComponent(signalSince) + "&order=received_at.desc&limit=200");
     if (!signalResponse.ok) throw new Error("Could not read alert signals: HTTP " + signalResponse.status);
     const signals = await signalResponse.json();
     const mints = [...new Set(signals.map(s=>s.mint).filter(Boolean))].slice(0,100);
