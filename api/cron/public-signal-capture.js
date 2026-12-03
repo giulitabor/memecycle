@@ -84,8 +84,59 @@ export default async function handler(req, res) {
     }
   }
 
+  // Low-frequency market snapshots are batched into this existing function so the
+  // Hobby plan's serverless-function count is not increased.
+  const snapshotGroups = new Map();
+  for (const row of rows) {
+    if (!row.chain || !row.mint) continue;
+    if (!snapshotGroups.has(row.chain)) snapshotGroups.set(row.chain, []);
+    if (snapshotGroups.get(row.chain).length < 30 && !snapshotGroups.get(row.chain).includes(row.mint)) snapshotGroups.get(row.chain).push(row.mint);
+  }
+  const snapshotAt = new Date().toISOString();
+  const snapshotRows = [], snapshotProviders = [];
+  let snapshotCalls = 0;
+  for (const [chain, mints] of [...snapshotGroups.entries()].slice(0, 3)) {
+    if (!/^[a-z0-9_-]{1,40}$/i.test(chain)) { snapshotProviders.push({chain,status:"skipped_invalid_chain"}); continue; }
+    try {
+      const url = "https://api.dexscreener.com/tokens/v1/" + encodeURIComponent(chain) + "/" + mints.map(encodeURIComponent).join(",");
+      const response = await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(12000)});
+      snapshotCalls++;
+      if(!response.ok) throw new Error("HTTP "+response.status);
+      const pairs=await response.json();
+      const best=new Map();
+      for(const pair of Array.isArray(pairs)?pairs:[]){
+        const mint=pair?.baseToken?.address;
+        if(!mint)continue;
+        const old=best.get(mint);
+        if(!old||Number(pair?.liquidity?.usd||0)>Number(old?.liquidity?.usd||0))best.set(mint,pair);
+      }
+      const val=v=>v==null||v===""||!Number.isFinite(Number(v))||Number(v)<0?null:Number(v);
+      for(const [mint,pair] of best)snapshotRows.push({
+        chain,mint,observed_at:snapshotAt,source:"dexscreener",pair_address:pair?.pairAddress||null,
+        price_usd:val(pair?.priceUsd),liquidity_usd:val(pair?.liquidity?.usd),
+        volume_24h_usd:val(pair?.volume?.h24),fdv_usd:val(pair?.fdv),market_cap_usd:val(pair?.marketCap),payload:pair
+      });
+      snapshotProviders.push({chain,requested_tokens:mints.length,returned_pairs:Array.isArray(pairs)?pairs.length:0,snapshots:best.size,status:"ok"});
+    } catch(error) {
+      snapshotProviders.push({chain,status:"failed",error:String(error?.message||error).slice(0,140)});
+    }
+  }
+  let snapshotsStored=0;
+  if(snapshotRows.length){
+    const snapshotWrite=await fetch(base.origin+"/rest/v1/mc_token_market_snapshots?on_conflict=chain,mint,observed_at,source",{
+      method:"POST",headers:{...headers,prefer:"resolution=ignore-duplicates,return=representation"},
+      body:JSON.stringify(snapshotRows),signal:AbortSignal.timeout(20000)
+    });
+    const snapshotBody=await snapshotWrite.json().catch(()=>null);
+    if(!snapshotWrite.ok)return res.status(502).json({error:"Signal capture completed but market snapshot archive failed.",providers:outcomes,detail:snapshotBody});
+    snapshotsStored=Array.isArray(snapshotBody)?snapshotBody.length:0;
+  }
+
   return res.status(200).json({
-    provider_calls: SOURCES.length,
+    provider_calls: SOURCES.length + snapshotCalls,
+    snapshots_submitted:snapshotRows.length,
+    snapshots_stored:snapshotsStored,
+    snapshot_providers:snapshotProviders,
     received: rows.length,
     stored,
     duplicates_ignored: duplicates,
