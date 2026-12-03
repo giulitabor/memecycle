@@ -145,11 +145,19 @@ async function run(query){
     const pairs=dex.status==='fulfilled'?(dex.value.pairs||[]):[];
     const coins=cg.status==='fulfilled'?(cg.value.coins||[]):[];
     const normalizedQuery=query.toLowerCase().trim();
-    const matchingPairs=pairs.filter(p=>{
-      const b=p.baseToken||{},q=p.quoteToken||{};
-      return [b.name,b.symbol].some(v=>String(v||'').toLowerCase()===normalizedQuery);
+    const exactPairs=pairs.filter(p=>{
+      const b=p.baseToken||{};
+      return [b.name,b.symbol,b.address].some(v=>String(v||'').toLowerCase()===normalizedQuery);
     });
-    const primary=topPair(matchingPairs.length?matchingPairs:pairs);
+    const fuzzyPairs=pairs.filter(p=>{
+      const b=p.baseToken||{};
+      return [b.name,b.symbol].some(v=>{
+        const value=String(v||'').toLowerCase();
+        return value && (value.includes(normalizedQuery)||normalizedQuery.includes(value));
+      });
+    });
+    const matchingPairs=exactPairs.length?exactPairs:fuzzyPairs;
+    const primary=matchingPairs.length?topPair(matchingPairs):null;
     const exactCoin=coins.find(c=>String(c.symbol).toLowerCase()===query.toLowerCase()||String(c.name).toLowerCase()===query.toLowerCase())||coins[0]||null;
     const token=primary?.baseToken||null;
     const name=token?.name||exactCoin?.name||query;
