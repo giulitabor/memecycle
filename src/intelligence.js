@@ -98,7 +98,7 @@ function corr(a,b){
   const map=new Map(b.map(x=>[x.t,x.r])); const xs=[],ys=[];
   for(const x of a){if(map.has(x.t)){xs.push(x.r);ys.push(map.get(x.t));}}
   if(xs.length<12)return null;
-  const mx=xs.reduce((s,x)=>s+x,0)/xs.length,my=ys.reduce((s,x)=>s+y,0)/ys.length;
+  const mx=xs.reduce((s,x)=>s+x,0)/xs.length,my=ys.reduce((s,x)=>s+x,0)/ys.length;
   let n=0,dx=0,dy=0;for(let i=0;i<xs.length;i++){n+=(xs[i]-mx)*(ys[i]-my);dx+=(xs[i]-mx)**2;dy+=(ys[i]-my)**2;}
   return dx&&dy?n/Math.sqrt(dx*dy):null;
 }
