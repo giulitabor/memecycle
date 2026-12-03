@@ -64,15 +64,16 @@ export default async function handler(req, res) {
     });
 
     // Only explicit wallet-address fields qualify; handles/creator names are not wallets.
+    const walletMint = cleanText(event?.mint || event?.tokenAddress || token.address || event?.address, 160);
     const walletAddress = cleanText(event?.wallet_address || event?.walletAddress || event?.trader?.walletAddress || event?.trader?.wallet, 160);
     const funderWallet = cleanText(event?.funder_wallet || event?.funderWallet || event?.funding_wallet || event?.fundingWallet, 160);
     const creatorWallet = cleanText(event?.creator_wallet || event?.creatorWallet, 160);
     const side = cleanText(event?.side || event?.action, 16)?.toLowerCase();
-    if (walletAddress && event?.mint && (side === "buy" || side === "sell" || side === "transfer")) {
+    if (walletAddress && walletMint && (side === "buy" || side === "sell" || side === "transfer")) {
       walletRows.push({
         source, source_event_id: eventId,
         chain: cleanText(event?.chain || token.chain || event?.network, 40) || "unknown",
-        mint: cleanText(event?.mint || event?.tokenAddress || token.address || event?.address, 160),
+        mint: walletMint,
         wallet_address: walletAddress,
         funder_wallet: funderWallet,
         creator_wallet: creatorWallet,
