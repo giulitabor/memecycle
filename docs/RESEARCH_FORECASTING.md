@@ -118,13 +118,13 @@ Shared-funder links are deliberately labelled low confidence. Exchange hot walle
 
 ## Market snapshots and liquidity changes
 
-GET /api/cron/market-snapshot is scheduled daily at 14:20 UTC. It reads recently discovered tokens and makes at most three batched DexScreener token-pair requests (up to 30 mints per chain group, three chain groups per run). It stores the most liquid returned pair for each token as a private observation in mc_token_market_snapshots.
+The existing GET /api/cron/public-signal-capture job now also captures market snapshots immediately after profile/boost discovery. It makes at most three additional batched DexScreener token-pair requests (up to 30 mints per chain group, three chain groups per run) and stores the most liquid returned pair for each token as a private observation in mc_token_market_snapshots. This consolidation avoids adding extra Vercel serverless functions.
 
 Liquidity change is computed between actual stored observations as (later_liquidity / earlier_liquidity - 1) * 100. No missing values are filled. This is a daily/low-frequency series, not intraday liquidity surveillance or a reconstruction of pool-level flows. Pair selection can change between observations, so pair address is retained for audit.
 
 ## Historical event studies
 
-GET /api/cron/research-evaluate runs daily at 15:00 UTC. It evaluates discovery/alert records against subsequent observed snapshots for 24h, 72h and 168h horizons. Results include endpoint return, coarse maximum favourable/adverse movement from the available snapshots, liquidity change, sample count and methodology version.
+The existing GET /api/cron/forecast-resolve job also runs the wallet and event-study evaluator after forecast resolution. It evaluates discovery/alert records against subsequent observed snapshots for 24h, 72h and 168h horizons. Results include endpoint return, coarse maximum favourable/adverse movement from the available snapshots, liquidity change, sample count and methodology version.
 
 The current daily snapshot cadence intentionally excludes 1h and 6h event-study horizons. Those horizons require a higher-frequency public swap/pool observation source; daily data must not be interpolated into intraday outcomes. Event time is anchored to received_at for discovery snapshots to avoid backdating a profile update as if it were first observed live. Results are coarse observational associations, not causal proof or trade fills.
 
