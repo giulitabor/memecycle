@@ -17,19 +17,34 @@ export default async function handler(req, res) {
   const db = (path, init = {}) => fetch(`${base.origin}/rest/v1/${path}`, { ...init, headers: { ...headers, ...(init.headers || {}) }, signal: AbortSignal.timeout(20000) });
 
   try {
-    const pendingResponse = await db("mc_forecast_trials?select=id,subject_key,subject_type,horizon_hours,model_version,probability_up,probability_down,probability_flat,feature_snapshot&status=eq.pending&target_at=lte." + encodeURIComponent(new Date().toISOString()) + "&order=target_at.asc&limit=100");
+    const pendingResponse = await db("mc_forecast_trials?select=id,subject_key,subject_type,horizon_hours,model_version,probability_up,probability_down,probability_flat,feature_snapshot,target_at,confidence_level&status=eq.pending&target_at=lte." + encodeURIComponent(new Date().toISOString()) + "&order=target_at.asc&limit=100");
     if (!pendingResponse.ok) throw new Error("Could not read pending forecast trials: HTTP " + pendingResponse.status);
     const pending = await pendingResponse.json();
-    let resolved = 0, skipped = 0;
+    const tokenMints = [...new Set(pending.filter(t=>t.subject_type==="token").map(t=>t.subject_key))].slice(0,100);
+    let snapshots = [];
+    if (tokenMints.length) {
+      const mintFilter = "in.(" + tokenMints.map(m=>"\"" + String(m).replace(/"/g,"") + "\"").join(",") + ")";
+      const snapshotResponse = await db("mc_token_market_snapshots?select=chain,mint,observed_at,price_usd,liquidity_usd&mint=" + encodeURIComponent(mintFilter) + "&order=observed_at.asc&limit=10000");
+      if (!snapshotResponse.ok) throw new Error("Could not read target-time market snapshots: HTTP " + snapshotResponse.status);
+      snapshots = await snapshotResponse.json();
+    }
+    let resolved = 0, skipped = 0, invalidated = 0;
     for (const trial of pending) {
       if (trial.subject_type !== "token" || !trial.feature_snapshot?.reference_price_usd) { skipped++; continue; }
-      const mint = encodeURIComponent(trial.subject_key);
-      const marketResponse = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${mint}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12000) });
-      if (!marketResponse.ok) { skipped++; continue; }
-      const market = await marketResponse.json();
-      const pairs = (market.pairs || []).filter(p => Number(p?.priceUsd) > 0);
-      pairs.sort((a,b) => Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0));
-      const currentPrice = Number(pairs[0]?.priceUsd);
+      const targetAt = new Date(trial.target_at);
+      const toleranceHours = trial.horizon_hours <= 6 ? (trial.horizon_hours === 1 ? 2 : 4) : 36;
+      const targetSnapshot = snapshots
+        .filter(s=>s.mint===trial.subject_key && Number(s.price_usd)>0 && new Date(s.observed_at)>=targetAt && new Date(s.observed_at)<=new Date(targetAt.getTime()+toleranceHours*3600000))
+        .sort((a,b)=>new Date(a.observed_at)-new Date(b.observed_at))[0];
+      if (!targetSnapshot) {
+        if (Date.now() > targetAt.getTime() + 48*3600000) {
+          const invalid = await db("mc_forecast_trials?id=eq."+trial.id,{method:"PATCH",headers:{prefer:"return=minimal"},body:JSON.stringify({status:"invalid",confidence_level:"abstain"})});
+          if (!invalid.ok) throw new Error("Could not mark stale forecast invalid: HTTP "+invalid.status);
+          invalidated++;
+        } else skipped++;
+        continue;
+      }
+      const currentPrice = Number(targetSnapshot.price_usd);
       const referencePrice = Number(trial.feature_snapshot.reference_price_usd);
       if (!currentPrice || !referencePrice) { skipped++; continue; }
       const returnPct = (currentPrice / referencePrice - 1) * 100;
@@ -73,7 +88,7 @@ export default async function handler(req, res) {
         if (write.ok) metricsWritten++;
       }
     }
-    return res.status(200).json({ checked: pending.length, resolved, skipped, public_metric_groups_written: metricsWritten, note: "Resolution uses the most liquid DexScreener pair at evaluation time. It does not infer a price path between forecast and target timestamps." });
+    return res.status(200).json({ checked: pending.length, resolved, skipped, invalidated_for_missing_target_snapshot: invalidated, public_metric_groups_written: metricsWritten, note: "Forecasts are scored against the first observed market snapshot at or after their target time. Intraday forecasts require a snapshot within a strict target-time tolerance; missing target-time evidence is never replaced with the latest price." });
   } catch (error) {
     return res.status(502).json({ error: "Forecast resolution failed.", detail: String(error).slice(0, 300) });
   }
