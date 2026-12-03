@@ -90,6 +90,15 @@ function drawChart(canvas,rows){
 function badge(text,cls=''){return `<span class="mi-badge ${cls}">${esc(text)}</span>`;}
 function section(title,sub,body){return `<section class="mi-panel"><div class="mi-panel-head"><div><h2>${title}</h2><p>${sub}</p></div></div>${body}</section>`;}
 function relationshipLabel(v){if(v==null)return 'Insufficient overlap';const a=Math.abs(v);return a>=.65?'Strong observed association':a>=.4?'Moderate observed association':a>=.2?'Weak observed association':'Little linear association';}
+function bestLag(target,other){
+  const tests=[-24,-12,-6,-3,-1,0,1,3,6,12,24].map(lag=>({lag,value:lagCorr(target,other,lag)})).filter(x=>x.value!=null);
+  tests.sort((a,b)=>Math.abs(b.value)-Math.abs(a.value));
+  return tests[0]||{lag:null,value:null};
+}
+function splitStability(target,other){
+  const cut=Math.floor(target.length/2),first=corr(target.slice(0,cut),other),second=corr(target.slice(cut),other);
+  return {first,second,stable:first!=null&&second!=null&&Math.sign(first)===Math.sign(second)};
+}
 
 
 function detectTopic(query){
@@ -135,7 +144,12 @@ async function run(query){
     ]);
     const pairs=dex.status==='fulfilled'?(dex.value.pairs||[]):[];
     const coins=cg.status==='fulfilled'?(cg.value.coins||[]):[];
-    const primary=topPair(pairs);
+    const normalizedQuery=query.toLowerCase().trim();
+    const matchingPairs=pairs.filter(p=>{
+      const b=p.baseToken||{},q=p.quoteToken||{};
+      return [b.name,b.symbol,q.name,q.symbol].some(v=>String(v||'').toLowerCase()===normalizedQuery);
+    });
+    const primary=topPair(matchingPairs.length?matchingPairs:pairs);
     const exactCoin=coins.find(c=>String(c.symbol).toLowerCase()===query.toLowerCase()||String(c.name).toLowerCase()===query.toLowerCase())||coins[0]||null;
     const token=primary?.baseToken||null;
     const name=token?.name||exactCoin?.name||query;
@@ -158,10 +172,14 @@ async function run(query){
     const sectorRows=[];
     const chosenSector=Object.entries(sectors).filter(([k,arr])=>arr.includes(sym));
     const peers=chosenSector.length?chosenSector[0][1]:(/inu|meme|doge|pepe/i.test(name+' '+query)?sectors['Meme / community']:['BTC','ETH','SOL','DOGE','RENDER','LINK']);
-    const peersToFetch=peers.filter(s=>s!==sym&&binanceSymbols.includes(s)).slice(0,5);
+    const crossSectorUniverse=['BTC','ETH','SOL','BNB','ALGO','DOGE','PEPE','RENDER','TAO','LINK','ONDO','HNT','FIL','XLM'];
+    const peersToFetch=[...new Set([...crossSectorUniverse,...peers])].filter(s=>s!==sym&&binanceSymbols.includes(s)).slice(0,8);
     const peerResults=await Promise.allSettled(peersToFetch.map(async s=>({symbol:s,rows:returns(await binanceKlines(s,'1h',168))})));
-    for(const result of peerResults){if(result.status==='fulfilled'){const v=corr(targetR,result.value.rows);const lead=lagCorr(targetR,result.value.rows,1);sectorRows.push({symbol:result.value.symbol,corr:v,lead,n:Math.min(targetR.length,result.value.rows.length)});}}
-    sectorRows.sort((a,b)=>Math.abs(b.corr||0)-Math.abs(a.corr||0));
+    for(const result of peerResults){if(result.status==='fulfilled'){
+      const peer=result.value.rows, v=corr(targetR,peer), lag=bestLag(targetR,peer), stability=splitStability(targetR,peer);
+      sectorRows.push({symbol:result.value.symbol,corr:v,lead:lag.value,bestLag:lag.lag,stable:stability.stable,first:stability.first,second:stability.second,n:Math.min(targetR.length,peer.length)});
+    }}
+    sectorRows.sort((a,b)=>Math.abs(b.lead??b.corr??0)-Math.abs(a.lead??a.corr??0));
     const up=market?.buys!=null&&market?.sells!=null?market.buys/(market.buys+market.sells||1):null;
     const volLiq=market?.volume&&market?.liquidity?market.volume/market.liquidity:null;
     const hasDatedCatalyst=false;
@@ -169,7 +187,7 @@ async function run(query){
     const pChange=hist.length>1?(hist.at(-1)[4]/hist[0][4]-1)*100:null;
     const searchNews='https://news.google.com/search?q='+encodeURIComponent(query+' crypto token');
     const chart=hist.length?`<canvas id="mi-chart" class="mi-chart"></canvas><div class="mi-chart-foot"><span>1H candles · ${hist.length} observations</span><span>Source: ${esc(candleSource)}</span></div>`:'<div class="mi-no-chart">No historical candle series returned for this search. Historical price conclusions are withheld.</div>';
-    const topRows=sectorRows.length?sectorRows.map(x=>`<tr><td><b>${esc(x.symbol)}</b></td><td>${x.corr==null?'—':fmt(x.corr,3)}</td><td>${x.lead==null?'—':fmt(x.lead,3)}</td><td>${relationshipLabel(x.corr)}</td><td>${x.n}</td></tr>`).join(''):'<tr><td colspan="5">No aligned public hourly candle series available for comparable peers.</td></tr>';
+    const topRows=sectorRows.length?sectorRows.map(x=>`<tr><td><b>${esc(x.symbol)}</b></td><td>${x.corr==null?'—':fmt(x.corr,3)}</td><td>${x.lead==null?'—':fmt(x.lead,3)}</td><td>${x.bestLag==null?'—':(x.bestLag>0?x.bestLag+'h lead':x.bestLag<0?Math.abs(x.bestLag)+'h lag':'same hour')}</td><td>${x.stable?'Same sign in both halves':'Unstable / insufficient'}</td><td>${x.n}</td></tr>`).join(''):'<tr><td colspan="6">No aligned public hourly candle series available for comparable peers.</td></tr>';
     const resultHtml=`
       <div class="mi-result-top"><div><div class="mi-kicker">RESEARCH DOSSIER / ${new Date().toLocaleString()}</div><h2>${esc(name)} <small>${esc(symbol)}</small></h2><p>${primary?esc(primary.chainId)+' · '+esc(primary.dexId)+' · pair '+esc(primary.pairAddress):'Asset identity from public search; no liquid DEX pair was returned.'}</p></div><div>${badge(primary?'DEX market found':'Market pair not verified',primary?'good':'warn')} ${badge(confidence,confidence.startsWith('Moderate')?'':'warn')}</div></div>
       <div class="mi-metrics">
@@ -180,7 +198,7 @@ async function run(query){
       </div>
       ${section('Price behaviour','Observed market trace; missing candles are never reconstructed.',chart)}
       ${section('Market structure','DEX-level activity. Pool statistics are not equivalent to whole-token market coverage.',`<div class="mi-structure"><div><small>FDV / MARKET CAP PROXY</small><b>${money(market?.fdv)}</b></div><div><small>1H / 6H CHANGE</small><b>${pct(market?.h1)} / ${pct(market?.h6)}</b></div><div><small>7D CHANGE</small><b>${pct(market?.d7)}</b></div><div><small>BUY SHARE · 24H</small><b>${up==null?'—':fmt(up*100,1)+'%'}</b></div><div><small>VOLUME / LIQUIDITY</small><b>${volLiq==null?'—':fmt(volLiq,2)+'×'}</b></div><div><small>BUY / SELL TXNS</small><b>${market?.buys??'—'} / ${market?.sells??'—'}</b></div></div>`)}
-      ${section('Cross-sector relationship discovery','Hourly returns aligned by timestamp. Correlation is descriptive, not proof of cause. The lead column tests whether peer returns one hour earlier align with this asset.',`<div class="mi-table-wrap"><table class="mi-table"><thead><tr><th>COMPARABLE ASSET</th><th>SIMULTANEOUS CORR.</th><th>PEER LEADS BY 1H</th><th>INTERPRETATION</th><th>OBS.</th></tr></thead><tbody>${topRows}</tbody></table></div><p class="mi-note">Peer universe: ${esc(peers.join(', '))}. The engine only reports relationships where original candle data was retrieved and timestamp overlap is adequate. No claim of causality is made.</p>`)}
+      ${section('Cross-sector relationship discovery','Hourly returns aligned by timestamp. Tests scan ±1, 3, 6, 12 and 24 hours; the strongest absolute lagged correlation is shown, alongside a simple first-half/second-half sign check. These are exploratory associations, not causal proof.',`<div class="mi-table-wrap"><table class="mi-table"><thead><tr><th>COMPARABLE ASSET</th><th>SIMULTANEOUS CORR.</th><th>BEST LAGGED CORR.</th><th>BEST ALIGNMENT</th><th>HALF-SAMPLE SIGN</th><th>OBS.</th></tr></thead><tbody>${topRows}</tbody></table></div><p class="mi-note">Exploratory peer universe includes BTC, ETH, SOL, BNB, ALGO, meme assets, AI/compute, DePIN and RWA proxies where listed. Best-lag selection across multiple lags creates multiple-testing risk; no significance claim is made. Venue, sample and calendar coverage limitations apply.</p>`)}
       ${section('Catalyst investigation','Public event research is linked to the search term. This first release does not pretend that a price move has a known cause without a dated, independently verifiable event.',`<div class="mi-catalyst"><div><b>Potential catalyst categories to investigate</b><p>Protocol releases · governance · exchange listings · partnerships · regulatory developments · token unlocks · whale transfers · liquidity changes · social attention · macro risk sentiment · sector-specific news.</p></div><a href="${searchNews}" target="_blank" rel="noopener">Search current public news ↗</a></div><div class="mi-note">A catalyst is not confirmed until the event timestamp precedes the move, the primary source is recorded, and competing explanations are tested. Search results are leads, not verified evidence.</div>`)}
       ${section('Probabilistic outlook','No unsupported price target or probability is displayed.',`<div class="mi-prob"><div class="mi-prob-icon">∿</div><div><b>Probability withheld pending validated sample</b><p>${hist.length?hist.length+' hourly candles were retrieved.':'No historical candles were retrieved.'} A future probability requires a walk-forward training set, a separate test period, at least 100 labelled forward outcomes, calibration checks and a baseline comparison. The dashboard will abstain until those conditions are met.</p><small>Current status: ${esc(confidence)} · No investment recommendation</small></div></div>`)}
       ${section('Source evidence','Direct provider endpoints used for this dossier.',`<div class="mi-evidence">${primary?`<a target="_blank" rel="noopener" href="${esc(primary.url||'https://dexscreener.com') }"><b>DexScreener pair ↗</b><span>${esc(primary.url||'Pair page')}</span></a>`:''}${exactCoin?`<a target="_blank" rel="noopener" href="https://www.coingecko.com/en/coins/${encodeURIComponent(exactCoin.id)}"><b>CoinGecko asset ↗</b><span>${esc(exactCoin.name)} · ${esc(exactCoin.id)}</span></a>`:''}<a target="_blank" rel="noopener" href="https://www.geckoterminal.com/"><b>GeckoTerminal ↗</b><span>DEX OHLCV and pool cross-check</span></a><a target="_blank" rel="noopener" href="https://defillama.com/"><b>DeFiLlama ↗</b><span>Protocol TVL and stablecoin context</span></a><a target="_blank" rel="noopener" href="${searchNews}"><b>Public news search ↗</b><span>Unverified leads requiring primary-source confirmation</span></a></div>`)}
