@@ -96,3 +96,57 @@ It stores the original provider item privately, with a content hash and a determ
 Pump.fun now documents a read-only developer API for approved teams. Access is free after applying and receiving approval, uses a server-side bearer key, and includes public profiles, follow graph, callouts/content, leaderboards and wallet positions. Default documented budget is 2 requests/second with a 120-request bucket and 50,000 successful requests/day. Do not place a Pump.fun key in browser code. Once a key is approved, add it as the Vercel environment variable `PUMP_API_KEY`; the Pump.fun callout stream is the preferred next adapter. Until then, MEMECYCLE does not claim to ingest FOMO or Pump.fun in-app notifications automatically.
 
 Source: https://docs.pump.fun/ and https://docs.pump.fun/limits-and-headers/
+
+
+## Wallet-level trade capture and clustering
+
+The authenticated signal-ingestion endpoint now writes a separate private wallet-activity row only when an event contains an explicit wallet address field (wallet_address, walletAddress, trader.walletAddress or trader.wallet) plus token mint and buy/sell/transfer side. A trader handle, creator name or generic actor reference is never promoted into a wallet address.
+
+Optional evidence fields:
+- funder_wallet / funderWallet
+- creator_wallet / creatorWallet
+- amount_usd, amount_native, token_amount
+- tx_signature / signature
+
+The daily research evaluator builds wallet metrics from the preceding 30 days:
+- observed buy and sell event counts;
+- distinct buyer wallet addresses;
+- a cluster-adjusted lower-bound estimate based on shared explicit funder addresses;
+- top wallet buy-size share where USD amounts exist.
+
+Shared-funder links are deliberately labelled low confidence. Exchange hot wallets, relayers and common services can create false links. The result is not a count of unique people and does not prove a coordinated bundle. Until a real swap-event feed is connected, the wallet metrics will be empty or unavailable; the DexScreener profile/boost collector does not provide executed buyer activity.
+
+## Market snapshots and liquidity changes
+
+GET /api/cron/market-snapshot is scheduled daily at 14:20 UTC. It reads recently discovered tokens and makes at most three batched DexScreener token-pair requests (up to 30 mints per chain group, three chain groups per run). It stores the most liquid returned pair for each token as a private observation in mc_token_market_snapshots.
+
+Liquidity change is computed between actual stored observations as (later_liquidity / earlier_liquidity - 1) * 100. No missing values are filled. This is a daily/low-frequency series, not intraday liquidity surveillance or a reconstruction of pool-level flows. Pair selection can change between observations, so pair address is retained for audit.
+
+## Historical event studies
+
+GET /api/cron/research-evaluate runs daily at 15:00 UTC. It evaluates discovery/alert records against subsequent observed snapshots for 24h, 72h and 168h horizons. Results include endpoint return, coarse maximum favourable/adverse movement from the available snapshots, liquidity change, sample count and methodology version.
+
+The current daily snapshot cadence intentionally excludes 1h and 6h event-study horizons. Those horizons require a higher-frequency public swap/pool observation source; daily data must not be interpolated into intraday outcomes. Event time is anchored to received_at for discovery snapshots to avoid backdating a profile update as if it were first observed live. Results are coarse observational associations, not causal proof or trade fills.
+
+## Forecast quality gate and real-outcome scoring
+
+POST /api/forecasts/submit accepts a candidate token forecast from a server-side research model using Authorization: Bearer CRON_SECRET. It enforces:
+- at least 100 training observations;
+- at least 30 calibration observations;
+- at least 80% feature coverage and no missing critical features;
+- passed walk-forward validation and leakage checks;
+- a normalized three-class probability vector;
+- a current observed reference-price snapshot (maximum age 30 minutes for 1h, 60 minutes for 6h, and 24 hours for 24h/72h/168h).
+
+If any gate fails, the request writes a private record to mc_forecast_abstentions and returns ABSTAIN; it does not invent probabilities. Accepted trials remain private and pending until target-time market evidence is available.
+
+GET /api/cron/forecast-resolve runs daily at 16:00 UTC. It scores a trial against the first stored market snapshot at or after its target time, with strict tolerances (2h for 1h, 4h for 6h, 36h for longer horizons). If no suitable target-time observation appears within 48 hours, the trial is marked invalid and abstained rather than scored against a much later price. Brier score and model metrics are computed only for resolved public trials meeting the existing minimum sample threshold. There is currently no calibrated forecast-producing model in this repository; the submit endpoint is a guarded interface, not a claim that automated forecasts are already being generated.
+
+## Daily schedule (UTC)
+
+- 14:00 — public profile/boost discovery capture
+- 14:20 — batched token market snapshots
+- 15:00 — wallet metrics, cluster evidence and historical event-study evaluation
+- 16:00 — forecast target-time resolution and scoring
+
+All raw wallet activity, wallet links, token snapshots, event-study rows, forecast trials and abstention records remain private behind RLS and service-role access. No live trading or wallet signing is performed.
