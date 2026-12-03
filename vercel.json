@@ -30,14 +30,6 @@
       "schedule": "0 14 * * *"
     },
     {
-      "path": "/api/cron/market-snapshot",
-      "schedule": "20 14 * * *"
-    },
-    {
-      "path": "/api/cron/research-evaluate",
-      "schedule": "0 15 * * *"
-    },
-    {
       "path": "/api/cron/forecast-resolve",
       "schedule": "0 16 * * *"
     }
