@@ -91,10 +91,44 @@ function badge(text,cls=''){return `<span class="mi-badge ${cls}">${esc(text)}</
 function section(title,sub,body){return `<section class="mi-panel"><div class="mi-panel-head"><div><h2>${title}</h2><p>${sub}</p></div></div>${body}</section>`;}
 function relationshipLabel(v){if(v==null)return 'Insufficient overlap';const a=Math.abs(v);return a>=.65?'Strong observed association':a>=.4?'Moderate observed association':a>=.2?'Weak observed association':'Little linear association';}
 
+
+function detectTopic(query){
+  const q=query.toLowerCase();
+  const groups=[
+    {name:'AI / compute',keys:['ai','artificial intelligence','compute'],symbols:['RENDER','TAO','FET','AKT','NEAR']},
+    {name:'DePIN / storage',keys:['depin','decentralized physical','storage tokens'],symbols:['FIL','AR','HNT','THETA','RENDER']},
+    {name:'DeFi / exchanges',keys:['defi','decentralized finance','dex tokens'],symbols:['UNI','AAVE','LINK','MKR','CRV','JUP']},
+    {name:'RWA / tokenisation',keys:['rwa','real world asset','tokenisation','tokenization'],symbols:['ONDO','LINK','XLM','MKR']},
+    {name:'Gaming / consumer',keys:['gaming','gamefi','web3 gaming'],symbols:['IMX','GALA','AXS','SAND','RON']},
+    {name:'Meme / community',keys:['meme','memecoin','memecoins','meme tokens'],symbols:['DOGE','SHIB','PEPE','BONK','FLOKI','WIF']},
+    {name:'Layer 1 / base assets',keys:['layer 1','layer one','l1 tokens','blockchain networks'],symbols:['BTC','ETH','SOL','BNB','ADA','AVAX','ALGO','XRP']}
+  ];
+  return groups.find(g=>g.keys.some(k=>q===k||q.includes(k)))||null;
+}
+async function renderTopic(topic){
+  const results=await Promise.allSettled(topic.symbols.map(async symbol=>({symbol,rows:await binanceKlines(symbol,'1h',48)})));
+  const rows=results.filter(r=>r.status==='fulfilled').map(r=>{
+    const v=r.value.rows,now=Number(v.at(-1)?.[4]),prior=Number(v.at(-25)?.[4]||v[0]?.[4]);
+    const change=prior?((now/prior)-1)*100:null;
+    const volume=v.slice(-24).reduce((s,c)=>s+Number(c[4])*Number(c[5]),0);
+    return {symbol:r.value.symbol,change,volume,price:now,observations:v.length};
+  }).sort((a,b)=>(b.change??-999)-(a.change??-999));
+  const avg=rows.length?rows.reduce((s,x)=>s+(x.change||0),0)/rows.length:null;
+  const winners=rows.filter(x=>x.change>0).length;
+  $('#mi-output').innerHTML=`
+    <div class="mi-result-top"><div><div class="mi-kicker">SECTOR RESEARCH / LIVE PUBLIC MARKET DATA</div><h2>${esc(topic.name)}</h2><p>Representative liquid exchange-listed assets · Binance spot USDT pairs</p></div><div>${badge(rows.length+' assets returned',rows.length?'good':'warn')} ${badge('1H candles')}</div></div>
+    <div class="mi-metrics"><div><small>AVERAGE 24H MOVE</small><b class="${(avg||0)>=0?'up':'down'}">${pct(avg)}</b><span>Equal-weight sample</span></div><div><small>POSITIVE ASSETS</small><b>${winners} / ${rows.length}</b><span>Among returned pairs</span></div><div><small>ASSET UNIVERSE</small><b>${topic.symbols.length}</b><span>Predefined research basket</span></div><div><small>DATA COVERAGE</small><b>${rows.length} / ${topic.symbols.length}</b><span>Successful public candle feeds</span></div></div>
+    ${section('Sector performance','24-hour return is computed from the latest 1-hour candle and the candle 24 hours earlier. The sample is not market-cap weighted.',`<div class="mi-table-wrap"><table class="mi-table"><thead><tr><th>ASSET</th><th>LAST PRICE</th><th>24H CHANGE</th><th>24H TURNOVER*</th><th>OBSERVATIONS</th></tr></thead><tbody>${rows.map(x=>`<tr><td><b>${esc(x.symbol)}</b></td><td>${money(x.price)}</td><td class="${(x.change||0)>=0?'up':'down'}">${pct(x.change)}</td><td>${money(x.volume)}</td><td>${x.observations}</td></tr>`).join('')||'<tr><td colspan="5">No sector assets returned. Binance may not list these pairs or may be temporarily unavailable.</td></tr>'}</tbody></table></div><p class="mi-note">*Approximate quote turnover calculated from candle close × base volume. This is Binance venue data, not total market volume.</p>`)}
+    ${section('What to investigate next','A sector move is a starting point, not a causal explanation.',`<div class="mi-catalyst"><div><b>Cross-sector hypotheses</b><p>Compare the basket against BTC and ETH risk appetite, stablecoin supply, protocol TVL, funding/open interest, exchange flows, token unlocks and dated project announcements. Test whether any apparent leader persists across rolling windows and out-of-sample periods.</p></div><a target="_blank" rel="noopener" href="https://news.google.com/search?q=${encodeURIComponent(topic.name+' crypto sector') }">Search sector news ↗</a></div>`)}
+    <div class="mi-disclaimer">Public exchange candles only. The basket is a transparent sample, not the complete sector. Survivorship and listing bias remain. No probability is published from this descriptive snapshot.</div>`;
+}
+
 async function run(query){
   if(busy||!query)return;busy=true;$('#mi-go').disabled=true;$('#mi-go').textContent='Researching…';
   $('#mi-output').innerHTML='<div class="mi-loading"><div class="mi-loader"></div><b>Collecting source evidence…</b><p>Checking asset identity, DEX markets and available historical candles. Rate limits and missing coverage are reported, not filled with estimates.</p></div>';
   try{
+    const topic = detectTopic(query);
+    if(topic){ await renderTopic(topic); return; }
     const [dex, cg] = await Promise.allSettled([
       getJSON('https://api.dexscreener.com/latest/dex/search?q='+encodeURIComponent(query),'DexScreener'),
       getJSON('https://api.coingecko.com/api/v3/search?query='+encodeURIComponent(query),'CoinGecko')
