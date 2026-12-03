@@ -32,6 +32,7 @@ export default async function handler(req, res) {
   if (!input.length || input.length > MAX_EVENTS) return res.status(400).json({ error: `Send between 1 and ${MAX_EVENTS} events per request.` });
 
   const rows = [];
+  const walletRows = [];
   for (const event of input) {
     const source = cleanText(event?.source, 32)?.toLowerCase();
     const eventId = cleanText(event?.source_event_id || event?.eventId || event?.tradeId || event?.signature, 200);
@@ -61,6 +62,29 @@ export default async function handler(req, res) {
       payload_sha256: createHash("sha256").update(payloadText).digest("hex"),
       visibility: "private"
     });
+
+    // Only explicit wallet-address fields qualify; handles/creator names are not wallets.
+    const walletAddress = cleanText(event?.wallet_address || event?.walletAddress || event?.trader?.walletAddress || event?.trader?.wallet, 160);
+    const funderWallet = cleanText(event?.funder_wallet || event?.funderWallet || event?.funding_wallet || event?.fundingWallet, 160);
+    const creatorWallet = cleanText(event?.creator_wallet || event?.creatorWallet, 160);
+    const side = cleanText(event?.side || event?.action, 16)?.toLowerCase();
+    if (walletAddress && event?.mint && (side === "buy" || side === "sell" || side === "transfer")) {
+      walletRows.push({
+        source, source_event_id: eventId,
+        chain: cleanText(event?.chain || token.chain || event?.network, 40) || "unknown",
+        mint: cleanText(event?.mint || event?.tokenAddress || token.address || event?.address, 160),
+        wallet_address: walletAddress,
+        funder_wallet: funderWallet,
+        creator_wallet: creatorWallet,
+        side,
+        occurred_at: occurredAt.toISOString(),
+        amount_native: finite(event?.amount_native ?? event?.amountNative),
+        amount_usd: finite(event?.amount_usd ?? event?.amountUsd),
+        token_amount: finite(event?.token_amount ?? event?.tokenAmount),
+        tx_signature: cleanText(event?.tx_signature || event?.signature || event?.transactionHash, 200),
+        payload
+      });
+    }
   }
 
   if (!rows.length) return res.status(400).json({ error: "No valid events. Each event needs an allowed source, unique source event id, event type and valid timestamp." });
@@ -83,7 +107,18 @@ export default async function handler(req, res) {
     });
     const body = await response.json().catch(() => null);
     if (!response.ok) return res.status(502).json({ error: "Database rejected signal batch.", detail: typeof body === "string" ? body.slice(0, 300) : body });
-    return res.status(202).json({ accepted: Array.isArray(body) ? body.length : 0, submitted: rows.length, duplicates_ignored: rows.length - (Array.isArray(body) ? body.length : 0), stored_as: "private", note: "Raw alerts are observations, not verified market facts or trading recommendations." });
+    let walletAccepted = 0;
+    if (walletRows.length) {
+      const walletResponse = await fetch(`${base.origin}/rest/v1/mc_wallet_activity?on_conflict=source,source_event_id`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "authorization": `Bearer ${serviceKey}`, "apikey": serviceKey, "prefer": "resolution=ignore-duplicates,return=representation" },
+        body: JSON.stringify(walletRows), signal: AbortSignal.timeout(20000)
+      });
+      const walletBody = await walletResponse.json().catch(() => null);
+      if (!walletResponse.ok) return res.status(502).json({ error: "Signal batch saved but wallet activity write failed.", detail: walletBody });
+      walletAccepted = Array.isArray(walletBody) ? walletBody.length : 0;
+    }
+    return res.status(202).json({ accepted: Array.isArray(body) ? body.length : 0, submitted: rows.length, duplicates_ignored: rows.length - (Array.isArray(body) ? body.length : 0), wallet_activity_accepted: walletAccepted, wallet_activity_submitted: walletRows.length, stored_as: "private", note: "Only explicit wallet-address fields are counted; profile handles are never treated as wallets." });
   } catch (error) {
     return res.status(502).json({ error: "Signal ingestion failed.", detail: String(error).slice(0, 300) });
   }
