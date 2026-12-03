@@ -147,7 +147,7 @@ async function run(query){
     const normalizedQuery=query.toLowerCase().trim();
     const matchingPairs=pairs.filter(p=>{
       const b=p.baseToken||{},q=p.quoteToken||{};
-      return [b.name,b.symbol,q.name,q.symbol].some(v=>String(v||'').toLowerCase()===normalizedQuery);
+      return [b.name,b.symbol].some(v=>String(v||'').toLowerCase()===normalizedQuery);
     });
     const primary=topPair(matchingPairs.length?matchingPairs:pairs);
     const exactCoin=coins.find(c=>String(c.symbol).toLowerCase()===query.toLowerCase()||String(c.name).toLowerCase()===query.toLowerCase())||coins[0]||null;
@@ -157,7 +157,7 @@ async function run(query){
     const market=primary?{
       price:Number(primary.priceUsd),liquidity:primary.liquidity?.usd,volume:primary.volume?.h24,fdv:primary.fdv,
       h1:primary.priceChange?.h1,h6:primary.priceChange?.h6,h24:primary.priceChange?.h24,d7:primary.priceChange?.d7,
-      buys:primary.txns?.h24?.buys,sells:primary.txns?.h24?.sells,chain:primary.chainId,dex:primary.dexId,pair:primary.pairAddress
+      buys:primary.txns?.h24?.buys,sells:primary.txns?.h24?.sells,chain:primary.chainId,dex:primary.dexId,pair:primary.pairAddress,pairCreatedAt:primary.pairCreatedAt
     }:null;
     let candleRows=null,candleSource='',binanceAvailable=false;
     const sym=symbol.toUpperCase();
@@ -182,6 +182,18 @@ async function run(query){
     sectorRows.sort((a,b)=>Math.abs(b.lead??b.corr??0)-Math.abs(a.lead??a.corr??0));
     const up=market?.buys!=null&&market?.sells!=null?market.buys/(market.buys+market.sells||1):null;
     const volLiq=market?.volume&&market?.liquidity?market.volume/market.liquidity:null;
+    const buyShare=up;
+    const pairAgeHours=market?.pairCreatedAt?(Date.now()-Number(market.pairCreatedAt))/3600000:null;
+    const marketFlags=[];
+    if(!market?.liquidity)marketFlags.push({level:'warn',title:'Liquidity data unavailable',detail:'Pool depth could not be verified from the selected market pair.'});
+    else if(market.liquidity<25000)marketFlags.push({level:'risk',title:'Thin reported pool liquidity',detail:'Reported pair liquidity is below $25,000. Small trades may have substantial price impact.'});
+    else if(market.liquidity<100000)marketFlags.push({level:'warn',title:'Limited reported pool liquidity',detail:'Reported pair liquidity is below $100,000. Check executable depth and slippage.'});
+    if(volLiq!=null&&volLiq>5)marketFlags.push({level:'warn',title:'High 24h turnover relative to liquidity',detail:'Reported volume exceeds five times reported pool liquidity. Check wash trading, routing duplication and pool churn before interpreting activity.'});
+    if(buyShare!=null&&buyShare<0.4)marketFlags.push({level:'warn',title:'Sell-side transaction imbalance',detail:'Fewer than 40% of reported 24h transactions were buys. Transaction counts are not trade sizes or net flows.'});
+    if(buyShare!=null&&buyShare>0.75)marketFlags.push({level:'info',title:'Buy-heavy transaction count',detail:'More than 75% of reported 24h transactions were buys. This does not establish net buying pressure because transaction sizes may differ.'});
+    if(pairAgeHours!=null&&pairAgeHours<24)marketFlags.push({level:'warn',title:'Very new trading pair',detail:'The selected pair is less than 24 hours old. Early price and volume history is especially unstable.'});
+    if(market?.fdv&&market?.liquidity&&market.fdv/market.liquidity>1000)marketFlags.push({level:'warn',title:'High FDV-to-pool-liquidity ratio',detail:'FDV is over 1,000 times reported pool liquidity. FDV is not realised value and the pool may not support large exits.'});
+    if(!marketFlags.length)marketFlags.push({level:'info',title:'No basic threshold flags triggered',detail:'This is not a token safety audit. Contract authority, holder concentration, wallet links and liquidity withdrawal risks remain untested.'});
     const hasDatedCatalyst=false;
     const confidence=hist.length>=120&&targetR.length>=100?'Moderate data coverage':'Low / insufficient historical coverage';
     const pChange=hist.length>1?(hist.at(-1)[4]/hist[0][4]-1)*100:null;
@@ -198,6 +210,7 @@ async function run(query){
       </div>
       ${section('Price behaviour','Observed market trace; missing candles are never reconstructed.',chart)}
       ${section('Market structure','DEX-level activity. Pool statistics are not equivalent to whole-token market coverage.',`<div class="mi-structure"><div><small>FDV / MARKET CAP PROXY</small><b>${money(market?.fdv)}</b></div><div><small>1H / 6H CHANGE</small><b>${pct(market?.h1)} / ${pct(market?.h6)}</b></div><div><small>7D CHANGE</small><b>${pct(market?.d7)}</b></div><div><small>BUY SHARE · 24H</small><b>${up==null?'—':fmt(up*100,1)+'%'}</b></div><div><small>VOLUME / LIQUIDITY</small><b>${volLiq==null?'—':fmt(volLiq,2)+'×'}</b></div><div><small>BUY / SELL TXNS</small><b>${market?.buys??'—'} / ${market?.sells??'—'}</b></div></div>`)}
+      ${section('Market integrity flags','Observable pool-level warning signals. These are screening thresholds, not a contract audit or a safety verdict.',`<div class="mi-flags">${flagHtml}</div><p class="mi-note">Pair age: ${pairAgeHours==null?'unknown':fmt(pairAgeHours,1)+' hours'} · FDV/liquidity: ${market?.fdv&&market?.liquidity?fmt(market.fdv/market.liquidity,1)+'×':'not available'}. Thresholds are deliberately transparent and should be validated against token type and market regime.</p>`)}
       ${section('Cross-sector relationship discovery','Hourly returns aligned by timestamp. Tests scan ±1, 3, 6, 12 and 24 hours; the strongest absolute lagged correlation is shown, alongside a simple first-half/second-half sign check. These are exploratory associations, not causal proof.',`<div class="mi-table-wrap"><table class="mi-table"><thead><tr><th>COMPARABLE ASSET</th><th>SIMULTANEOUS CORR.</th><th>BEST LAGGED CORR.</th><th>BEST ALIGNMENT</th><th>HALF-SAMPLE SIGN</th><th>OBS.</th></tr></thead><tbody>${topRows}</tbody></table></div><p class="mi-note">Exploratory peer universe includes BTC, ETH, SOL, BNB, ALGO, meme assets, AI/compute, DePIN and RWA proxies where listed. Best-lag selection across multiple lags creates multiple-testing risk; no significance claim is made. Venue, sample and calendar coverage limitations apply.</p>`)}
       ${section('Catalyst investigation','Public event research is linked to the search term. This first release does not pretend that a price move has a known cause without a dated, independently verifiable event.',`<div class="mi-catalyst"><div><b>Potential catalyst categories to investigate</b><p>Protocol releases · governance · exchange listings · partnerships · regulatory developments · token unlocks · whale transfers · liquidity changes · social attention · macro risk sentiment · sector-specific news.</p></div><a href="${searchNews}" target="_blank" rel="noopener">Search current public news ↗</a></div><div class="mi-note">A catalyst is not confirmed until the event timestamp precedes the move, the primary source is recorded, and competing explanations are tested. Search results are leads, not verified evidence.</div>`)}
       ${section('Probabilistic outlook','No unsupported price target or probability is displayed.',`<div class="mi-prob"><div class="mi-prob-icon">∿</div><div><b>Probability withheld pending validated sample</b><p>${hist.length?hist.length+' hourly candles were retrieved.':'No historical candles were retrieved.'} A future probability requires a walk-forward training set, a separate test period, at least 100 labelled forward outcomes, calibration checks and a baseline comparison. The dashboard will abstain until those conditions are met.</p><small>Current status: ${esc(confidence)} · No investment recommendation</small></div></div>`)}
