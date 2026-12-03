@@ -150,3 +150,5 @@ GET /api/cron/forecast-resolve runs daily at 16:00 UTC. It scores a trial agains
 - 16:00 — forecast target-time resolution and scoring
 
 All raw wallet activity, wallet links, token snapshots, event-study rows, forecast trials and abstention records remain private behind RLS and service-role access. No live trading or wallet signing is performed.
+
+Event-study performance summaries are stored in mc_event_study_metrics. They require at least 30 resolved observations per alert type and horizon before reporting positive-return rate, mean/median return, favourable/adverse excursion, liquidity change and lift versus the pooled alert sample. The pooled alert rate is a descriptive internal reference, not a true no-alert matched control; do not interpret it as causal incremental predictive value. A matched no-alert control cohort and market/sector benchmark are still needed before claiming an alert predicts returns better than the background market.
