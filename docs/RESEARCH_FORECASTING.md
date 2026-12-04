@@ -118,7 +118,7 @@ Shared-funder links are deliberately labelled low confidence. Exchange hot walle
 
 ## Market snapshots and liquidity changes
 
-The existing GET /api/cron/public-signal-capture job now also captures market snapshots immediately after profile/boost discovery. It makes at most three additional batched DexScreener token-pair requests (up to 30 mints per chain group, three chain groups per run) and stores the most liquid returned pair for each token as a private observation in mc_token_market_snapshots. This consolidation avoids adding extra Vercel serverless functions.
+The existing GET /api/cron/public-signal-capture job now also captures follow-up market snapshots. It reads signal mints from the preceding nine days and the latest stored snapshot time, then prioritises tokens with no snapshot or the oldest snapshot. It tracks up to 60 mints per chain, split into batches of 30, across at most three chains (up to six DexScreener token-pair calls per run). This means previously detected tokens continue to receive later observations even when they disappear from the latest discovery feed. The most liquid returned pair is stored as a private observation in mc_token_market_snapshots. This consolidation avoids adding extra Vercel serverless functions.
 
 Liquidity change is computed between actual stored observations as (later_liquidity / earlier_liquidity - 1) * 100. No missing values are filled. This is a daily/low-frequency series, not intraday liquidity surveillance or a reconstruction of pool-level flows. Pair selection can change between observations, so pair address is retained for audit.
 
@@ -144,10 +144,8 @@ GET /api/cron/forecast-resolve runs daily at 16:00 UTC. It scores a trial agains
 
 ## Daily schedule (UTC)
 
-- 14:00 — public profile/boost discovery capture
-- 14:20 — batched token market snapshots
-- 15:00 — wallet metrics, cluster evidence and historical event-study evaluation
-- 16:00 — forecast target-time resolution and scoring
+- 14:00 — public profile/boost discovery plus follow-up token snapshots (up to 60 tracked mints per chain)
+- 16:00 — forecast target-time resolution, wallet-metric aggregation and historical event-study evaluation
 
 All raw wallet activity, wallet links, token snapshots, event-study rows, forecast trials and abstention records remain private behind RLS and service-role access. No live trading or wallet signing is performed.
 
