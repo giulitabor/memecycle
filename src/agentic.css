@@ -15,3 +15,10 @@
 .at-empty{padding:22px;border:1px dashed #34473a;border-radius:8px;color:#99a79d;font-size:11px;line-height:1.7}
 @media(max-width:900px){.at-research-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:560px){.at-panel-actions{justify-content:flex-start}.at-research-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.at-ledger-meta{display:block}.at-ledger-meta span{display:block;margin:5px 0}}
+
+.at-subhead{font:10px 'DM Mono';letter-spacing:.1em;text-transform:uppercase;color:#9eaf9f;margin:18px 0 9px}
+.at-health{display:inline-block;padding:4px 7px;border-radius:4px;font:9px 'DM Mono';letter-spacing:.04em}
+.at-health-healthy{background:#10291b;color:#83d89a;border:1px solid #28583a}
+.at-health-error{background:#321817;color:#ff9b8f;border:1px solid #713a33}
+.at-health-paused{background:#2c2718;color:#e4c47d;border:1px solid #65512b}
+.at-health-stale,.at-health-not_seen{background:#242a25;color:#a9b5aa;border:1px solid #465148}
