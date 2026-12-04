@@ -84,42 +84,94 @@ export default async function handler(req, res) {
     }
   }
 
-  // Low-frequency market snapshots are batched into this existing function so the
-  // Hobby plan's serverless-function count is not increased.
-  const snapshotGroups = new Map();
-  for (const row of rows) {
-    if (!row.chain || !row.mint) continue;
-    if (!snapshotGroups.has(row.chain)) snapshotGroups.set(row.chain, []);
-    if (snapshotGroups.get(row.chain).length < 30 && !snapshotGroups.get(row.chain).includes(row.mint)) snapshotGroups.get(row.chain).push(row.mint);
+  // Keep previously signalled tokens under observation so forward outcomes can be measured.
+  // The provider accepts up to 30 token addresses per request; 60 per chain gives a
+  // two-batch daily follow-up window without turning this into a high-frequency poller.
+  const trackedSince = new Date(Date.now() - 9 * 86400000).toISOString();
+  let trackedSignals = [];
+  try {
+    const trackedResponse = await fetch(base.origin + "/rest/v1/mc_research_signals?select=chain,mint,received_at&mint=not.is.null&received_at=gte." + encodeURIComponent(trackedSince) + "&order=received_at.asc&limit=1000", {
+      headers, signal: AbortSignal.timeout(12000)
+    });
+    if (!trackedResponse.ok) throw new Error("HTTP " + trackedResponse.status);
+    trackedSignals = await trackedResponse.json();
+  } catch (error) {
+    outcomes.push({ source: "signal_followup_tracking", status: "failed", error: String(error?.message || error).slice(0, 140) });
   }
+
+  let previousSnapshots = [];
+  try {
+    const previousResponse = await fetch(base.origin + "/rest/v1/mc_token_market_snapshots?select=chain,mint,observed_at&order=observed_at.desc&limit=10000", {
+      headers, signal: AbortSignal.timeout(12000)
+    });
+    if (!previousResponse.ok) throw new Error("HTTP " + previousResponse.status);
+    previousSnapshots = await previousResponse.json();
+  } catch (error) {
+    outcomes.push({ source: "snapshot_followup_history", status: "failed", error: String(error?.message || error).slice(0, 140) });
+  }
+
+  const latestByToken = new Map();
+  for (const snapshot of previousSnapshots) {
+    const key = String(snapshot.chain || "") + "|" + String(snapshot.mint || "");
+    if (!latestByToken.has(key)) latestByToken.set(key, snapshot.observed_at);
+  }
+  const trackedByToken = new Map();
+  for (const signal of [...trackedSignals, ...rows.map(row => ({ chain: row.chain, mint: row.mint, received_at: row.occurred_at }))]) {
+    const chain = String(signal?.chain || "").slice(0, 40);
+    const mint = String(signal?.mint || "").slice(0, 160);
+    if (!chain || !mint) continue;
+    const key = chain + "|" + mint;
+    const old = trackedByToken.get(key);
+    const first = signal.received_at && Number.isFinite(Date.parse(signal.received_at)) ? Date.parse(signal.received_at) : Date.now();
+    if (!old || first < old.firstSignalAt) trackedByToken.set(key, { chain, mint, firstSignalAt: first, lastSnapshotAt: latestByToken.has(key) ? Date.parse(latestByToken.get(key)) : 0 });
+  }
+
+  const snapshotGroups = new Map();
+  for (const token of trackedByToken.values()) {
+    if (!snapshotGroups.has(token.chain)) snapshotGroups.set(token.chain, []);
+    snapshotGroups.get(token.chain).push(token);
+  }
+  for (const [chain, tokens] of snapshotGroups) {
+    tokens.sort((a, b) => a.lastSnapshotAt - b.lastSnapshotAt || a.firstSignalAt - b.firstSignalAt);
+    snapshotGroups.set(chain, tokens.slice(0, 60).map(token => token.mint));
+  }
+
   const snapshotAt = new Date().toISOString();
   const snapshotRows = [], snapshotProviders = [];
   let snapshotCalls = 0;
   for (const [chain, mints] of [...snapshotGroups.entries()].slice(0, 3)) {
     if (!/^[a-z0-9_-]{1,40}$/i.test(chain)) { snapshotProviders.push({chain,status:"skipped_invalid_chain"}); continue; }
-    try {
-      const url = "https://api.dexscreener.com/tokens/v1/" + encodeURIComponent(chain) + "/" + mints.map(encodeURIComponent).join(",");
-      const response = await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(12000)});
-      snapshotCalls++;
-      if(!response.ok) throw new Error("HTTP "+response.status);
-      const pairs=await response.json();
-      const best=new Map();
-      for(const pair of Array.isArray(pairs)?pairs:[]){
-        const mint=pair?.baseToken?.address;
-        if(!mint)continue;
-        const old=best.get(mint);
-        if(!old||Number(pair?.liquidity?.usd||0)>Number(old?.liquidity?.usd||0))best.set(mint,pair);
+    const batches = [];
+    for (let i = 0; i < mints.length; i += 30) batches.push(mints.slice(i, i + 30));
+    let returnedPairs = 0, tokenSnapshots = 0, failedBatches = 0;
+    for (const batch of batches) {
+      try {
+        const url = "https://api.dexscreener.com/tokens/v1/" + encodeURIComponent(chain) + "/" + batch.map(encodeURIComponent).join(",");
+        const response = await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(12000)});
+        snapshotCalls++;
+        if(!response.ok) throw new Error("HTTP "+response.status);
+        const pairs=await response.json();
+        returnedPairs += Array.isArray(pairs) ? pairs.length : 0;
+        const best=new Map();
+        for(const pair of Array.isArray(pairs)?pairs:[]){
+          const mint=pair?.baseToken?.address;
+          if(!mint)continue;
+          const old=best.get(mint);
+          if(!old||Number(pair?.liquidity?.usd||0)>Number(old?.liquidity?.usd||0))best.set(mint,pair);
+        }
+        const val=v=>v==null||v===""||!Number.isFinite(Number(v))||Number(v)<0?null:Number(v);
+        for(const [mint,pair] of best)snapshotRows.push({
+          chain,mint,observed_at:snapshotAt,source:"dexscreener",pair_address:pair?.pairAddress||null,
+          price_usd:val(pair?.priceUsd),liquidity_usd:val(pair?.liquidity?.usd),
+          volume_24h_usd:val(pair?.volume?.h24),fdv_usd:val(pair?.fdv),market_cap_usd:val(pair?.marketCap),payload:pair
+        });
+        tokenSnapshots += best.size;
+      } catch(error) {
+        failedBatches++;
+        snapshotProviders.push({chain,batch_size:batch.length,status:"failed",error:String(error?.message||error).slice(0,140)});
       }
-      const val=v=>v==null||v===""||!Number.isFinite(Number(v))||Number(v)<0?null:Number(v);
-      for(const [mint,pair] of best)snapshotRows.push({
-        chain,mint,observed_at:snapshotAt,source:"dexscreener",pair_address:pair?.pairAddress||null,
-        price_usd:val(pair?.priceUsd),liquidity_usd:val(pair?.liquidity?.usd),
-        volume_24h_usd:val(pair?.volume?.h24),fdv_usd:val(pair?.fdv),market_cap_usd:val(pair?.marketCap),payload:pair
-      });
-      snapshotProviders.push({chain,requested_tokens:mints.length,returned_pairs:Array.isArray(pairs)?pairs.length:0,snapshots:best.size,status:"ok"});
-    } catch(error) {
-      snapshotProviders.push({chain,status:"failed",error:String(error?.message||error).slice(0,140)});
     }
+    snapshotProviders.push({chain,tracked_tokens:mints.length,batches:batches.length,returned_pairs:returnedPairs,snapshots:tokenSnapshots,status:failedBatches===batches.length&&batches.length?"failed":failedBatches?"partial":"ok"});
   }
   let snapshotsStored=0;
   if(snapshotRows.length){
