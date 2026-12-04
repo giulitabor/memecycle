@@ -105,11 +105,11 @@ The authenticated signal-ingestion endpoint writes a separate private wallet-act
 A scheduled bridge now also imports high-confidence decoded Pump.fun/PumpSwap program events from the existing private `trench_intelligence.decoded_trades` schema into `mc_wallet_activity` before the daily research evaluator runs. It is idempotent on provider, signature and event index; it reads the preceding 30 days for initial backfill and then uses a six-hour overlap after the last successful sync.
 
 Direction validation is deliberately strict:
-- PumpSwap requires the IDL BuyEvent/SellEvent name and matching in/out field shape. The upstream normalized side disagreed with the IDL event on many rows; the IDL event plus field structure is used, and the original side is retained as audit evidence.
+- PumpSwap requires the IDL BuyEvent/SellEvent name and matching in/out field shape, but the normalized trader side comes from Trench eventToTrade after resolving actual base/quote mint orientation. The event name alone is not the trader's token-side action; 540 of the imported events legitimately invert the event name when the quote asset is the base mint.
 - Pump.fun requires a high-confidence TradeEvent whose payload side agrees with the normalized side.
 - Medium-confidence balance-delta inferences and ambiguous PumpSwap event shapes are excluded from wallet metrics.
 
-Amount handling is conservative. Pump.fun SOL quote amounts and token amounts are retained where the normalized payload is internally consistent. PumpSwap raw amount fields remain in the private payload but are not normalized into amount_native/token_amount until base/quote orientation is validated. USD amounts remain null until a verified historical SOL/USD conversion series is joined. Do not interpret missing amounts as zero.
+Amount handling follows the Trench eventToTrade decoder, which uses token-account mint metadata to resolve base/quote orientation before deriving token amount, quote amount, and token-side buy/sell direction. For WSOL-quoted trades, amount_native stores SOL and token_amount stores the token UI amount. Non-SOL quote assets keep amount_native null until their quote-unit conversion is explicitly supported. USD amounts remain null until a verified historical SOL/USD conversion series is joined. Do not interpret missing amounts as zero.
 
 The daily research evaluator builds wallet metrics from the preceding 30 days:
 - observed buy and sell event counts;
@@ -184,6 +184,6 @@ The production database audit found the following live source conditions:
 - The Trench Intelligence decoded-trade ledger contained 975 decoded records across 862 wallets and 772 tokens at audit time. The MEMECYCLE wallet bridge imports only the 944 high-confidence, direction-verifiable events (PumpSwap and Pump.fun) into the research ledger. This is a bounded observed sample, not a complete chain census.
 - The Pump.fun program cursor is materially older than the PumpSwap cursor. Monitor its program-level cursor and do not infer Pump.fun coverage from PumpSwap activity.
 - Wallet activity was bootstrapped with 944 real events, 832 distinct wallet addresses and 751 token mints. The initial token-level metrics were calculated from those events. No shared-funder cluster edges were confirmed by the token-specific buyer cohort at this point.
-- PumpSwap normalized amount orientation remains under review; raw values are retained, and amount-based concentration metrics are withheld. Historical USD conversion is not yet available.
+- PumpSwap amount orientation is resolved by the upstream eventToTrade decoder using token-account mint metadata. The 944-event research archive now has 574 buys and 370 sells, 872 SOL-denominated events and 944 token amounts. Top-buyer share is computed for 484 token groups where all buy events share a comparable SOL amount basis; other groups are withheld. Historical USD conversion is still unavailable.
 
 The agentic terminal now exposes source health, recent ingestion runs, Pump.fun/PumpSwap cursor freshness, wallet event counts, distinct trader counts and token-level buyer metrics.
