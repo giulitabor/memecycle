@@ -25,7 +25,7 @@ async function researchSummary(res) {
       read("mc_forecast_trials?select=status&limit=10000"),
       read("mc_forecast_model_metrics?select=model_version,subject_type,horizon_hours,sample_count,directional_accuracy,brier_score,baseline_brier_score,calibration_error,evaluated_at&visibility=eq.public&order=evaluated_at.desc&limit=50"),
       read("mc_wallet_activity?select=wallet_address,occurred_at,source&order=occurred_at.desc&limit=5000"),
-      read("mc_wallet_token_metrics?select=chain,mint,buy_event_count,sell_event_count,unique_buyer_wallets,cluster_adjusted_buyer_estimate,linked_wallet_clusters,window_end&order=unique_buyer_wallets.desc&limit=25"),
+      read("mc_wallet_token_metrics?select=chain,mint,buy_event_count,sell_event_count,unique_buyer_wallets,cluster_adjusted_buyer_estimate,linked_wallet_clusters,window_end&order=window_end.desc&limit=5000"),
       read("mc_wallet_cluster_edges?select=chain,mint,wallet_a,wallet_b,confidence,last_observed_at&order=last_observed_at.desc&limit=1000"),
       read("mc_discovery_sources?select=source_key,provider,enabled,last_success_at,last_error_at,last_error,records_seen&order=source_key.asc"),
       read("mc_ingestion_runs?select=run_type,status,error_count,started_at,finished_at,summary&order=started_at.desc&limit=30"),
@@ -39,6 +39,9 @@ async function researchSummary(res) {
     const walletSet = new Set(walletEvents.rows.map(x=>x.wallet_address).filter(Boolean));
     const onchainWallets = new Set(onchainTrades.rows.map(x=>x.trader).filter(Boolean));
     const onchainTokens = new Set(onchainTrades.rows.map(x=>x.token_mint).filter(Boolean));
+    const latestWalletMetricByToken = new Map();
+    for (const row of walletMetrics.rows) { const key=row.chain+"|"+row.mint; if(!latestWalletMetricByToken.has(key)) latestWalletMetricByToken.set(key,row); }
+    const walletActivityTopTokens = [...latestWalletMetricByToken.values()].sort((a,b)=>Number(b.unique_buyer_wallets||0)-Number(a.unique_buyer_wallets||0)).slice(0,25);
     const lastOnchainTrade = onchainTrades.rows[0]?.block_time || null;
     const walletSourceStatus = sourceStatus.rows.map(s => ({
       source_key:s.source_key,provider:s.provider,enabled:s.enabled,
@@ -85,7 +88,7 @@ async function researchSummary(res) {
       recent_ingestion_runs:recentIngestionRuns,
       event_metrics:eventMetrics.rows,
       public_forecast_metrics:forecastMetrics.rows,
-      wallet_activity_top_tokens:walletMetrics.rows,
+      wallet_activity_top_tokens:walletActivityTopTokens,
       wallet_cluster_evidence:walletEdges.rows.slice(0,100),
       methodology:{event_study:"event-study-v1",horizons_hours:[24,72,168],minimum_sample_for_performance_metrics:30,price_path:"daily or less-frequent observed DEX snapshots; coarse path, not intraday execution data"}
     });
