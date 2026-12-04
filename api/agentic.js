@@ -8,8 +8,8 @@ async function researchSummary(res) {
   try { base = new URL(supabaseUrl); } catch { return json(res,503,{status:"unavailable",note:"Invalid research database URL."}); }
   if (base.protocol !== "https:" || !base.hostname.endsWith(".supabase.co")) return json(res,503,{status:"unavailable",note:"Research database URL failed the host safety check."});
   const headers = { authorization:"Bearer "+serviceKey, apikey:serviceKey, accept:"application/json", prefer:"count=exact" };
-  const read = async path => {
-    const response = await fetch(base.origin+"/rest/v1/"+path,{headers,signal:AbortSignal.timeout(9000)});
+  const read = async (path, schema = "public") => {
+    const response = await fetch(base.origin+"/rest/v1/"+path,{headers:{...headers,"Accept-Profile":schema},signal:AbortSignal.timeout(9000)});
     if (!response.ok) throw new Error("Supabase read HTTP "+response.status);
     const rows = await response.json();
     const range = response.headers.get("content-range") || "";
@@ -17,18 +17,32 @@ async function researchSummary(res) {
     return { rows:Array.isArray(rows)?rows:[], count:countText && countText!=="*" ? Number(countText) : null };
   };
   try {
-    const [signals,snapshots,studies,eventMetrics,forecasts,forecastMetrics,walletEvents] = await Promise.all([
+    const [signals,snapshots,studies,eventMetrics,forecasts,forecastMetrics,walletEvents,sourceStatus,ingestionRuns,onchainTrades,onchainRuns] = await Promise.all([
       read("mc_research_signals?select=event_type,received_at,chain,mint&order=received_at.desc&limit=1000"),
       read("mc_token_market_snapshots?select=chain,mint,observed_at&order=observed_at.desc&limit=5000"),
       read("mc_event_study_results?select=status,horizon_hours,event_type&limit=10000"),
       read("mc_event_study_metrics?select=event_type,horizon_hours,sample_count,positive_return_rate,mean_return_pct,median_return_pct,mean_max_favourable_pct,mean_max_adverse_pct,mean_liquidity_change_pct,pooled_alert_baseline_positive_rate,lift_vs_pooled_alert_baseline,status,methodology_version&order=horizon_hours.asc"),
       read("mc_forecast_trials?select=status&limit=10000"),
       read("mc_forecast_model_metrics?select=model_version,subject_type,horizon_hours,sample_count,directional_accuracy,brier_score,baseline_brier_score,calibration_error,evaluated_at&visibility=eq.public&order=evaluated_at.desc&limit=50"),
-      read("mc_wallet_activity?select=id&limit=1")
+      read("mc_wallet_activity?select=wallet_address,occurred_at,source&order=occurred_at.desc&limit=5000"),
+      read("mc_discovery_sources?select=source_key,provider,enabled,last_success_at,last_error_at,last_error,records_seen&order=source_key.asc"),
+      read("mc_ingestion_runs?select=run_type,status,error_count,started_at,finished_at,summary&order=started_at.desc&limit=30"),
+      read("decoded_trades?select=trader,token_mint,block_time,venue,side,event_type,decode_confidence&order=block_time.desc&limit=5000","trench_intelligence"),
+      read("ingestion_runs?select=status,finished_at,trades_decoded,errors&order=finished_at.desc&limit=10","trench_intelligence")
     ]);
     const eventTypes = {};
     for (const row of signals.rows) eventTypes[row.event_type] = (eventTypes[row.event_type] || 0) + 1;
     const tokens = new Set(snapshots.rows.filter(x=>x.chain&&x.mint).map(x=>x.chain+"|"+x.mint));
+    const walletSet = new Set(walletEvents.rows.map(x=>x.wallet_address).filter(Boolean));
+    const onchainWallets = new Set(onchainTrades.rows.map(x=>x.trader).filter(Boolean));
+    const onchainTokens = new Set(onchainTrades.rows.map(x=>x.token_mint).filter(Boolean));
+    const lastOnchainTrade = onchainTrades.rows[0]?.block_time || null;
+    const walletSourceStatus = sourceStatus.rows.map(s => ({
+      source_key:s.source_key,provider:s.provider,enabled:s.enabled,
+      status:s.enabled===false?"paused":s.last_error_at&&(!s.last_success_at||new Date(s.last_error_at)>new Date(s.last_success_at))?"error":s.last_success_at&&Date.now()-Date.parse(s.last_success_at)<36*3600000?"healthy":s.last_success_at?"stale":"not_seen",
+      last_success_at:s.last_success_at,last_error_at:s.last_error_at,last_error:s.last_error,records_seen:s.records_seen
+    }));
+    const recentIngestionRuns = ingestionRuns.rows.map(r=>({run_type:r.run_type,status:r.status,error_count:r.error_count,started_at:r.started_at,finished_at:r.finished_at,errors:r.summary?.errors||r.summary?.source_errors||r.summary?.error||null}));
     const studyStatus = {resolved:0,pending:0,insufficient_data:0};
     for (const row of studies.rows) if (Object.hasOwn(studyStatus,row.status)) studyStatus[row.status]++;
     const forecastStatus = {resolved:0,pending:0,invalid:0};
@@ -49,11 +63,20 @@ async function researchSummary(res) {
         forecast_trials:forecasts.count ?? forecasts.rows.length,
         forecast_trials_resolved:forecastStatus.resolved,
         forecast_trials_pending:forecastStatus.pending,
-        wallet_activity_events:walletEvents.count ?? walletEvents.rows.length
+        wallet_activity_events:walletEvents.count ?? walletEvents.rows.length,
+        wallet_unique_traders_in_latest_sample:walletSet.size,
+        onchain_trade_events:onchainTrades.count ?? onchainTrades.rows.length,
+        onchain_unique_traders_in_latest_sample:onchainWallets.size,
+        onchain_tokens_in_latest_sample:onchainTokens.size
       },
       event_types:eventTypes,
       last_signal_at:lastSignal,
       last_snapshot_at:lastSnapshot,
+      wallet_activity_latest_at:walletEvents.rows[0]?.occurred_at || null,
+      onchain_latest_trade_at:lastOnchainTrade,
+      onchain_ingestion_runs:onchainRuns.rows,
+      ingestion_sources:walletSourceStatus,
+      recent_ingestion_runs:recentIngestionRuns,
       event_metrics:eventMetrics.rows,
       public_forecast_metrics:forecastMetrics.rows,
       methodology:{event_study:"event-study-v1",horizons_hours:[24,72,168],minimum_sample_for_performance_metrics:30,price_path:"daily or less-frequent observed DEX snapshots; coarse path, not intraday execution data"}
