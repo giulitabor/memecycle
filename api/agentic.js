@@ -17,7 +17,7 @@ async function researchSummary(res) {
     return { rows:Array.isArray(rows)?rows:[], count:countText && countText!=="*" ? Number(countText) : null };
   };
   try {
-    const [signals,snapshots,studies,eventMetrics,forecasts,forecastMetrics,walletEvents,sourceStatus,ingestionRuns,onchainTrades,onchainRuns] = await Promise.all([
+    const [signals,snapshots,studies,eventMetrics,forecasts,forecastMetrics,walletEvents,walletMetrics,walletEdges,sourceStatus,ingestionRuns,onchainTrades,onchainRuns] = await Promise.all([
       read("mc_research_signals?select=event_type,received_at,chain,mint&order=received_at.desc&limit=1000"),
       read("mc_token_market_snapshots?select=chain,mint,observed_at&order=observed_at.desc&limit=5000"),
       read("mc_event_study_results?select=status,horizon_hours,event_type&limit=10000"),
@@ -25,6 +25,8 @@ async function researchSummary(res) {
       read("mc_forecast_trials?select=status&limit=10000"),
       read("mc_forecast_model_metrics?select=model_version,subject_type,horizon_hours,sample_count,directional_accuracy,brier_score,baseline_brier_score,calibration_error,evaluated_at&visibility=eq.public&order=evaluated_at.desc&limit=50"),
       read("mc_wallet_activity?select=wallet_address,occurred_at,source&order=occurred_at.desc&limit=5000"),
+      read("mc_wallet_token_metrics?select=chain,mint,buy_event_count,sell_event_count,unique_buyer_wallets,cluster_adjusted_buyer_estimate,linked_wallet_clusters,window_end&order=unique_buyer_wallets.desc&limit=25"),
+      read("mc_wallet_cluster_edges?select=chain,mint,wallet_a,wallet_b,confidence,last_observed_at&order=last_observed_at.desc&limit=1000"),
       read("mc_discovery_sources?select=source_key,provider,enabled,last_success_at,last_error_at,last_error,records_seen&order=source_key.asc"),
       read("mc_ingestion_runs?select=run_type,status,error_count,started_at,finished_at,summary&order=started_at.desc&limit=30"),
       read("decoded_trades?select=trader,token_mint,block_time,venue,side,event_type,decode_confidence&order=block_time.desc&limit=5000","trench_intelligence"),
@@ -65,6 +67,8 @@ async function researchSummary(res) {
         forecast_trials_pending:forecastStatus.pending,
         wallet_activity_events:walletEvents.count ?? walletEvents.rows.length,
         wallet_unique_traders_in_latest_sample:walletSet.size,
+        wallet_metric_rows:walletMetrics.count ?? walletMetrics.rows.length,
+        wallet_cluster_edges:walletEdges.count ?? walletEdges.rows.length,
         onchain_trade_events:onchainTrades.count ?? onchainTrades.rows.length,
         onchain_unique_traders_in_latest_sample:onchainWallets.size,
         onchain_tokens_in_latest_sample:onchainTokens.size
@@ -79,6 +83,8 @@ async function researchSummary(res) {
       recent_ingestion_runs:recentIngestionRuns,
       event_metrics:eventMetrics.rows,
       public_forecast_metrics:forecastMetrics.rows,
+      wallet_activity_top_tokens:walletMetrics.rows,
+      wallet_cluster_evidence:walletEdges.rows.slice(0,100),
       methodology:{event_study:"event-study-v1",horizons_hours:[24,72,168],minimum_sample_for_performance_metrics:30,price_path:"daily or less-frequent observed DEX snapshots; coarse path, not intraday execution data"}
     });
   } catch(error) {
