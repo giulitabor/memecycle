@@ -100,21 +100,24 @@ Source: https://docs.pump.fun/ and https://docs.pump.fun/limits-and-headers/
 
 ## Wallet-level trade capture and clustering
 
-The authenticated signal-ingestion endpoint now writes a separate private wallet-activity row only when an event contains an explicit wallet address field (wallet_address, walletAddress, trader.walletAddress or trader.wallet) plus token mint and buy/sell/transfer side. A trader handle, creator name or generic actor reference is never promoted into a wallet address.
+The authenticated signal-ingestion endpoint writes a separate private wallet-activity row only when an event contains an explicit wallet address field (wallet_address, walletAddress, trader.walletAddress or trader.wallet) plus token mint and buy/sell/transfer side. A trader handle, creator name or generic actor reference is never promoted into a wallet address.
 
-Optional evidence fields:
-- funder_wallet / funderWallet
-- creator_wallet / creatorWallet
-- amount_usd, amount_native, token_amount
-- tx_signature / signature
+A scheduled bridge now also imports high-confidence decoded Pump.fun/PumpSwap program events from the existing private `trench_intelligence.decoded_trades` schema into `mc_wallet_activity` before the daily research evaluator runs. It is idempotent on provider, signature and event index; it reads the preceding 30 days for initial backfill and then uses a six-hour overlap after the last successful sync.
+
+Direction validation is deliberately strict:
+- PumpSwap requires the IDL BuyEvent/SellEvent name and matching in/out field shape. The upstream normalized side disagreed with the IDL event on many rows; the IDL event plus field structure is used, and the original side is retained as audit evidence.
+- Pump.fun requires a high-confidence TradeEvent whose payload side agrees with the normalized side.
+- Medium-confidence balance-delta inferences and ambiguous PumpSwap event shapes are excluded from wallet metrics.
+
+Amount handling is conservative. Pump.fun SOL quote amounts and token amounts are retained where the normalized payload is internally consistent. PumpSwap raw amount fields remain in the private payload but are not normalized into amount_native/token_amount until base/quote orientation is validated. USD amounts remain null until a verified historical SOL/USD conversion series is joined. Do not interpret missing amounts as zero.
 
 The daily research evaluator builds wallet metrics from the preceding 30 days:
 - observed buy and sell event counts;
 - distinct buyer wallet addresses;
-- a cluster-adjusted lower-bound estimate based on shared explicit funder addresses;
-- top wallet buy-size share where USD amounts exist.
+- a cluster-adjusted component estimate using explicit, token-specific, temporally prior funding links;
+- top wallet buy-size share only where reliable USD amounts exist.
 
-Shared-funder links are deliberately labelled low confidence. Exchange hot wallets, relayers and common services can create false links. The result is not a count of unique people and does not prove a coordinated bundle. Until the optional FOMO bridge or another real swap-event feed is configured, wallet metrics will be empty or unavailable; the DexScreener profile/boost collector does not provide executed buyer activity.
+Shared-funder links are deliberately labelled low confidence. Exchange hot wallets, relayers and common services can create false links. A wallet address is not a person, and a funding edge is not proof of common control or a coordinated bundle. DexScreener profiles/boosts remain discovery signals, not executed buyer activity.
 
 ## Market snapshots and liquidity changes
 
@@ -145,7 +148,7 @@ GET /api/cron/forecast-resolve runs daily at 16:00 UTC. It scores a trial agains
 ## Daily schedule (UTC)
 
 - 14:00 — public profile/boost discovery plus follow-up token snapshots (up to 60 tracked mints per chain)
-- 16:00 — forecast target-time resolution, wallet-metric aggregation and historical event-study evaluation
+- 16:00 — sync verified decoded Pump.fun/PumpSwap wallet trades, resolve forecast target times, and calculate wallet metrics plus historical event studies
 
 All raw wallet activity, wallet links, token snapshots, event-study rows, forecast trials and abstention records remain private behind RLS and service-role access. No live trading or wallet signing is performed.
 
@@ -170,3 +173,17 @@ Example shell setup (enter secrets locally, not in GitHub):
 - node tools/fomo-bridge.mjs
 
 The app-feed is not a complete on-chain trade tape: FOMO's published feed can omit events and may apply large-activity thresholds. Missing wallet fields remain missing. The free stream becomes 15 seconds delayed after its first 7 days; the paid on-chain feed is intentionally excluded. An Android notification-listener/Tasker bridge remains a fallback if the third-party feed is not acceptable, but notification text is less structured and should be treated as an alert observation rather than verified trade data.
+
+
+## Live ingestion audit — 2026-12-04
+
+The production database audit found the following live source conditions:
+- DexScreener profiles/boosts, GeckoTerminal trending pools, Jupiter recent tokens and the third-party Pump.fun launch-history feed were succeeding on the latest discovery run.
+- Bitquery archive returned HTTP 403 and has been paused rather than repeatedly failing or silently consuming paid quota.
+- The Hugging Face `launches` configuration returned HTTP 501 and has been paused; `launches_legacy` remains a separate historical sample. The dataset metadata endpoint also returned HTTP 401. The worker now permits a metadata fallback only when an existing archive row proves a 40-character prior revision and the recorded CC BY 4.0 licence; row-count and row endpoints must still respond successfully. A failed latest-revision recheck remains a partial status, not a clean success.
+- The Trench Intelligence decoded-trade ledger contained 975 decoded records across 862 wallets and 772 tokens at audit time. The MEMECYCLE wallet bridge imports only the 944 high-confidence, direction-verifiable events (PumpSwap and Pump.fun) into the research ledger. This is a bounded observed sample, not a complete chain census.
+- The Pump.fun program cursor is materially older than the PumpSwap cursor. Monitor its program-level cursor and do not infer Pump.fun coverage from PumpSwap activity.
+- Wallet activity was bootstrapped with 944 real events, 832 distinct wallet addresses and 751 token mints. The initial token-level metrics were calculated from those events. No shared-funder cluster edges were confirmed by the token-specific buyer cohort at this point.
+- PumpSwap normalized amount orientation remains under review; raw values are retained, and amount-based concentration metrics are withheld. Historical USD conversion is not yet available.
+
+The agentic terminal now exposes source health, recent ingestion runs, Pump.fun/PumpSwap cursor freshness, wallet event counts, distinct trader counts and token-level buyer metrics.
