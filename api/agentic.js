@@ -112,7 +112,7 @@ async function researchSummary(res) {
       public_forecast_metrics:forecastMetrics.rows,
       wallet_activity_top_tokens:walletActivityTopTokens,
       wallet_cluster_evidence:trench?.coordination?.top_candidates || [],
-      wallet_cluster_edges:walletEdges.rows.slice(0,100),
+      wallet_cluster_edges:[], // wallet identities remain server-side; only aggregate edge counts are exposed
       methodology:{event_study:"event-study-v1",horizons_hours:[24,72,168],minimum_sample_for_performance_metrics:30,price_path:"daily or less-frequent observed DEX snapshots; coarse path, not intraday execution data"}
     });
   } catch(error) {
