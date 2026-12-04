@@ -37,8 +37,10 @@ async function loadResearch(){
     $('#research-signals-written').textContent=Number(paper.signals||0).toLocaleString();
     $('#research-trades-24h').textContent=Number(tr.trades_24h||0).toLocaleString();
     $('#research-active-wallets').textContent=Number(w.active_24h||0).toLocaleString();
+    const staleProgramCursors=(ig.programs||[]).filter(p=>Number(p.age_minutes||0)>360);
+    const ingestStageStatus=staleProgramCursors.length?'DEGRADED':Number(ig.fresh_1h||0)>0?'LIVE':'STALE';
     const stageCards=[
-      ['01 · INGEST','LIVE',Number(ig.fresh_1h||0)>0?'At least one program cursor updated within 1 hour.':'No cursor updated within 1 hour.'],
+      ['01 · INGEST',ingestStageStatus,Number(ig.fresh_1h||0)+' cursor(s) updated within 1 hour · '+staleProgramCursors.length+' program cursor(s) older than 6 hours'+(staleProgramCursors.length?' ('+staleProgramCursors.map(p=>String(p.program_id||'').slice(0,6)).join(', ')+')':'')+'.'],
       ['02 · NORMALISE','LIVE',Number(tr.total_trades||0).toLocaleString()+' decoded trades across '+Number(tr.distinct_tokens||0).toLocaleString()+' tokens.'],
       ['03 · WALLET INTELLIGENCE','LIVE',Number(w.funding_links||0).toLocaleString()+' funding links · '+Number(w.funding_clusters||0).toLocaleString()+' clusters · '+Number(w.high_confidence_clusters||0)+' high-confidence · '+Number(w.clusters_3plus||0)+' with 3+ wallets.'],
       ['04 · RISK & VALIDATION',Number(risk.assessments||0)>0?'RISK SCREENED':'WAITING',Number(risk.pass||0)+' pass · '+Number(risk.watch||0)+' watch · '+Number(risk.reject||0)+' reject · '+Number(x.event_studies_resolved||0)+' measured outcomes.'],
