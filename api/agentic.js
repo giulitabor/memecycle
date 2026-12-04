@@ -17,7 +17,7 @@ async function researchSummary(res) {
     return { rows:Array.isArray(rows)?rows:[], count:countText && countText!=="*" ? Number(countText) : null };
   };
   try {
-    const [signals,snapshots,studies,eventMetrics,forecasts,forecastMetrics,walletEvents,walletMetrics,walletEdges,sourceStatus,ingestionRuns,onchainTrades,onchainRuns] = await Promise.all([
+    const [signals,snapshots,studies,eventMetrics,forecasts,forecastMetrics,walletEvents,walletMetrics,walletEdges,sourceStatus,ingestionRuns,onchainTrades,onchainRuns,onchainCursors] = await Promise.all([
       read("mc_research_signals?select=event_type,received_at,chain,mint&order=received_at.desc&limit=1000"),
       read("mc_token_market_snapshots?select=chain,mint,observed_at&order=observed_at.desc&limit=5000"),
       read("mc_event_study_results?select=status,horizon_hours,event_type&limit=10000"),
@@ -30,7 +30,8 @@ async function researchSummary(res) {
       read("mc_discovery_sources?select=source_key,provider,enabled,last_success_at,last_error_at,last_error,records_seen&order=source_key.asc"),
       read("mc_ingestion_runs?select=run_type,status,error_count,started_at,finished_at,summary&order=started_at.desc&limit=30"),
       read("decoded_trades?select=trader,token_mint,block_time,venue,side,event_type,decode_confidence&order=block_time.desc&limit=5000","trench_intelligence"),
-      read("ingestion_runs?select=status,finished_at,trades_decoded,errors&order=finished_at.desc&limit=10","trench_intelligence")
+      read("ingestion_runs?select=status,finished_at,trades_decoded,errors&order=finished_at.desc&limit=10","trench_intelligence"),
+      read("ingestion_cursors?select=program_id,last_slot,last_block_time,updated_at,metadata&order=updated_at.desc","trench_intelligence")
     ]);
     const eventTypes = {};
     for (const row of signals.rows) eventTypes[row.event_type] = (eventTypes[row.event_type] || 0) + 1;
@@ -79,6 +80,7 @@ async function researchSummary(res) {
       wallet_activity_latest_at:walletEvents.rows[0]?.occurred_at || null,
       onchain_latest_trade_at:lastOnchainTrade,
       onchain_ingestion_runs:onchainRuns.rows,
+      onchain_program_cursors:onchainCursors.rows,
       ingestion_sources:walletSourceStatus,
       recent_ingestion_runs:recentIngestionRuns,
       event_metrics:eventMetrics.rows,
