@@ -22,3 +22,12 @@
 .at-health-error{background:#321817;color:#ff9b8f;border:1px solid #713a33}
 .at-health-paused{background:#2c2718;color:#e4c47d;border:1px solid #65512b}
 .at-health-stale,.at-health-not_seen{background:#242a25;color:#a9b5aa;border:1px solid #465148}
+
+.at-pipeline-stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0 16px}
+.at-stage{background:#0a100c;border:1px solid #26352b;border-radius:8px;padding:12px;min-width:0}
+.at-stage small{display:block;color:#87968c;font:9px 'DM Mono';letter-spacing:.07em}
+.at-stage b{display:block;font:10px 'DM Mono';margin:10px 0 6px}
+.at-stage b.good{color:#8fdaa3}.at-stage b.muted{color:#c6a86a}
+.at-stage p{color:#a7b6aa;font:10px/1.5 'DM Mono';margin:0}
+@media(max-width:900px){.at-pipeline-stages{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.at-pipeline-stages{grid-template-columns:1fr}}
