@@ -1,3 +1,5 @@
+export const config = { maxDuration: 60 };
+
 import { runResearchEvaluation } from "../../lib/research-evaluate.js";
 import { submitForecast } from "../../lib/forecast-submit.js";
 import { syncTrenchWalletActivity } from "../../lib/trench-wallet-sync.js";
