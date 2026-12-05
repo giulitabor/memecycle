@@ -60,9 +60,11 @@ async function addTrade(x:any) {
 function scaledDecimal(raw:any,decimals:any) {
   if(raw===null||raw===undefined)return null;
   try{
-    const d=Math.max(0,Math.min(18,Number(decimals||0))),n=BigInt(String(raw)),scale=10n**BigInt(d);
+    const d=Math.max(0,Math.min(18,Number(decimals||0)));
+    const signed=BigInt(String(raw)),negative=signed<0n,n=negative?-signed:signed,scale=10n**BigInt(d);
     const whole=n/scale,frac=(n%scale).toString().padStart(d,"0").replace(/0+$/,"");
-    return frac?`${whole}.${frac}`:String(whole);
+    const value=frac?`${whole}.${frac}`:String(whole);
+    return negative?"-"+value:value;
   }catch{return null;}
 }
 async function binanceSpot(symbol:string) {
