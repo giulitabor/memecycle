@@ -45,6 +45,7 @@ const observations:any[]=[],candles:any[]=[],orderbooks:any[]=[],pools:any[]=[],
 const tradeCursors=new Map<string,any>();
 const tradeCursorUpdates:any[]=[];
 const errors:any[]=[];
+let jupiterQuoteStatus:any={tokens:0,requests:0,executed:false};
 async function addObservation(x:any) {
   observations.push({...x,payload_sha256:await sha(x.raw)});
 }
@@ -172,7 +173,7 @@ async function jupiterRouteQuotes(recent:any[]) {
 }
 async function dexScreenerAndAuthorities() {
   const recent=await rpc("mc_market_data_recent_trades",{p_limit:150});
-  const jupiterQuotes=await jupiterRouteQuotes(recent);
+  jupiterQuoteStatus=await jupiterRouteQuotes(recent);
   const mints=[...new Set((recent||[]).map((x:any)=>x.token_mint).filter(Boolean))].slice(0,10);
   await mapLimit(mints,4,async mint=>{
     try{
@@ -255,7 +256,7 @@ Deno.serve(async(req:Request)=>{
     p_run:{provider:"multi-provider-real-market-data",started_at:started,status,error:errors.length?errors.slice(0,30):null,
       metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Jupiter Swap API v2","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
-      synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,jupiter_quotes:jupiterQuotes,errors:errors.slice(0,50)}}
+      synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,jupiter_quotes:jupiterQuoteStatus,errors:errors.slice(0,50)}}
   });
   for(const cursor of backfillResults){
     const completed=await rpc("mc_market_data_advance_cursor",{p_provider:cursor.provider,p_instrument_key:cursor.instrument,p_timeframe:cursor.timeframe,p_next_start_ms:cursor.next_start_ms,p_error:null});
