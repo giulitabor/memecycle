@@ -30,9 +30,9 @@ The worker still uses a conservative Solana RPC budget. Its cursor being fresh d
 
 ## Backfill operation
 
-The trench-market-history Edge Function is invoked by a one-minute Supabase cron job. It processes a bounded number of pools per run, prioritizes Pump.fun pools, and uses the public GeckoTerminal endpoint without a paid data key. Each pool's hourly candles are upserted idempotently and the outcome samples are refreshed. Errors are recorded for retry; no fabricated candles are inserted.
+The trench-market-history Edge Function is invoked by a one-minute Supabase cron job. It processes up to three pools per minute with spacing between public API requests, prioritizes Pump.fun pools, and uses the public GeckoTerminal endpoint without a paid data key. Each pool's hourly candles are upserted idempotently and the outcome samples are refreshed. Errors are recorded for retry; no fabricated candles are inserted.
 
-The initial queue contains 1,831 pools: 662 Pump.fun, 328 PumpSwap, 65 Meteora, 13 Raydium, 5 Meteora DBC and 1 GeckoTerminal-labelled pool. The backfill is ongoing; counts in the Agentic Terminal are live.
+The initial queue contains 1,831 pool IDs: 662 Pump.fun pair records plus 1,169 non-Pump.fun pool IDs drawn from the public pair index and observed on-chain pool references. The pair index includes 328 PumpSwap, 65 Meteora, 13 Raydium, 5 Meteora DBC and 1 GeckoTerminal-labelled pool; additional observed pool addresses extend that set. The backfill is ongoing; counts in the Agentic Terminal are live.
 
 ## Validation policy
 
