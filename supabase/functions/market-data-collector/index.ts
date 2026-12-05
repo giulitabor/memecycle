@@ -53,6 +53,17 @@ async function addOrderbook(x:any) {
 async function addPool(x:any) {
   pools.push({...x,payload_sha256:await sha(x.raw)});
 }
+async function addTrade(x:any) {
+  trades.push({...x,payload_sha256:await sha(x.raw)});
+}
+function scaledDecimal(raw:any,decimals:any) {
+  if(raw===null||raw===undefined)return null;
+  try{
+    const d=Math.max(0,Math.min(18,Number(decimals||0))),n=BigInt(String(raw)),scale=10n**BigInt(d);
+    const whole=n/scale,frac=(n%scale).toString().padStart(d,"0").replace(/0+$/,"");
+    return frac?`${whole}.${frac}`:String(whole);
+  }catch{return null;}
+}
 async function binanceSpot(symbol:string) {
   const key=`binance:spot:${symbol}`;
   const cursor=tradeCursors.get(symbol);
