@@ -268,7 +268,11 @@ Deno.serve(async(req:Request)=>{
     const completed=await rpc("mc_market_data_advance_cursor",{p_provider:cursor.provider,p_instrument_key:cursor.instrument,p_timeframe:cursor.timeframe,p_next_start_ms:cursor.next_start_ms,p_error:null});
     cursor.completed=completed;
   }
-    const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});
+    let tradesWritten=0;
+  for(let i=0;i<trades.length;i+=500){
+    const batchWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades.slice(i,i+500)});
+    tradesWritten+=Number(batchWritten||0);
+  }
   for(const cursor of tradeCursorUpdates){
     await rpc("mc_market_data_advance_trade_cursor",{p_instrument_key:cursor.instrument_key,p_next_from_id:cursor.next_from_id,p_bootstrapped:cursor.bootstrapped,p_error:null});
   }
