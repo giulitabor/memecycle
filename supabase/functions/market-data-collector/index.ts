@@ -162,6 +162,7 @@ async function dexScreenerAndAuthorities() {
     const raw={source:"decoded_trades",signature:t.signature,virtual_token_reserves:t.virtual_token_reserves,virtual_quote_reserves:t.virtual_quote_reserves};
     await addPool({provider:"Solana Mainnet RPC (decoded program event)",source_url:"Solana RPC getTransaction; Pump.fun/PumpSwap official IDL event",chain:"solana",venue:t.venue,pool_address:t.pool,base_mint:t.token_mint,quote_mint:t.quote_mint,observed_at:t.block_time,price_usd:null,liquidity_usd:null,base_reserve:scaledDecimal(t.virtual_token_reserves,t.token_decimals),quote_reserve:scaledDecimal(t.virtual_quote_reserves,t.quote_decimals),volume_24h_usd:null,buys_24h:null,sells_24h:null,reserve_source:"onchain_virtual_reserves_from_decoded_event",raw});
   }
+}
 async function captureLiquidations(windowMs=8000) {
   const url="wss://fstream.binance.com/market/ws/!forceOrder@arr";
   const started=Date.now();
