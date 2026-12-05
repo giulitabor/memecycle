@@ -228,7 +228,7 @@ async function runWorker() {
   const errors: string[] = [];
   const rpcBudgetUsed = Number(claim?.control?.estimated_rpc_calls_today ?? 0);
   const rpcBudgetMax = Number(claim?.control?.max_estimated_rpc_calls_per_day ?? 300);
-  const adaptiveHydrationCap = rpcBudgetMax > 0 && rpcBudgetUsed >= rpcBudgetMax * 0.75 ? 1 : 5;
+  const adaptiveHydrationCap = rpcBudgetMax > 0 && rpcBudgetUsed >= rpcBudgetMax * 0.75 ? 1 : 3;
   const programDefs = [{ id: PUMP, key: "pump" }, { id: PUMPSWAP, key: "pumpSwap" }];
 
   for (const p of programDefs) {
