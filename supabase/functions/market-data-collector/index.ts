@@ -9,6 +9,7 @@ const PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 const PUMPSWAP_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
 
 const now = () => new Date().toISOString();
+async function mapLimit<T>(items:T[],limit:number,fn:(item:T)=>Promise<any>){const out:any[]=[];for(let i=0;i<items.length;i+=limit){out.push(...await Promise.all(items.slice(i,i+limit).map(fn)));}return out;}
 const num = (v:any) => v===null || v===undefined || v==="" || !Number.isFinite(Number(v)) ? null : Number(v);
 const iso = (ms:any) => Number.isFinite(Number(ms)) && Number(ms)>0 ? new Date(Number(ms)).toISOString() : null;
 const json = (v:any) => JSON.stringify(v ?? null);
@@ -122,30 +123,28 @@ async function binanceCandlePage(c:any) {
 }
 async function dexScreenerAndAuthorities() {
   const recent=await rpc("mc_market_data_recent_trades",{p_limit:150});
-  const mints=[...new Set((recent||[]).map((x:any)=>x.token_mint).filter(Boolean))].slice(0,25);
-  for(const mint of mints){
+  const mints=[...new Set((recent||[]).map((x:any)=>x.token_mint).filter(Boolean))].slice(0,10);
+  await mapLimit(mints,4,async mint=>{
     try{
       const url=`${DEXSCREENER}/token-pairs/v1/solana/${encodeURIComponent(mint)}`;
       const pairs=await get(url);
       for(const pair of (Array.isArray(pairs)?pairs:[]).slice(0,5)){
         const pairAddress=pair.pairAddress;if(!pairAddress)continue;
-        const observed=null;
         const raw={...pair,token_mint_requested:mint,pair_created_at:pair.pairCreatedAt||null,retrieved_at:now()};
-        await addPool({provider:"DexScreener",source_url:url,chain:"solana",venue:pair.dexId||null,pool_address:pairAddress,base_mint:pair.baseToken?.address||null,quote_mint:pair.quoteToken?.address||null,observed_at:observed,price_usd:num(pair.priceUsd),liquidity_usd:num(pair.liquidity?.usd),base_reserve:null,quote_reserve:null,volume_24h_usd:num(pair.volume?.h24),buys_24h:num(pair.txns?.h24?.buys),sells_24h:num(pair.txns?.h24?.sells),reserve_source:null,raw});
-        await addObservation({provider:"DexScreener",provider_endpoint:"/token-pairs/v1/solana/{tokenAddress}",source_url:url,instrument_key:`solana:token:${mint}`,market_type:"dex_spot",observation_type:"pool_market",event_at:observed,provider_event_at:observed,delay_status:"delayed_or_unknown",observed_lag_ms:observed?Date.now()-Date.parse(observed):null,price:num(pair.priceUsd),liquidity_usd:num(pair.liquidity?.usd),volume_24h:num(pair.volume?.h24),raw});
+        await addPool({provider:"DexScreener",source_url:url,chain:"solana",venue:pair.dexId||null,pool_address:pairAddress,base_mint:pair.baseToken?.address||null,quote_mint:pair.quoteToken?.address||null,observed_at:null,price_usd:num(pair.priceUsd),liquidity_usd:num(pair.liquidity?.usd),base_reserve:null,quote_reserve:null,volume_24h_usd:num(pair.volume?.h24),buys_24h:num(pair.txns?.h24?.buys),sells_24h:num(pair.txns?.h24?.sells),reserve_source:null,raw});
+        await addObservation({provider:"DexScreener",provider_endpoint:"/token-pairs/v1/solana/{tokenAddress}",source_url:url,instrument_key:`solana:token:${mint}`,market_type:"dex_spot",observation_type:"pool_market",event_at:null,provider_event_at:null,delay_status:"delayed_or_unknown",observed_lag_ms:null,price:num(pair.priceUsd),liquidity_usd:num(pair.liquidity?.usd),volume_24h:num(pair.volume?.h24),raw});
       }
     }catch(e){errors.push({provider:"DexScreener",mint,error:String((e as any)?.message||e).slice(0,200)});}
-  }
-  for(const mint of mints.slice(0,20)){
+  });
+  await mapLimit(mints,5,async mint=>{
     try{
       const account=await solana("getAccountInfo",[mint,{encoding:"jsonParsed",commitment:"confirmed"}]);
       const value=account?.value,info=value?.data?.parsed?.info;
-      if(!value||!info)continue;
+      if(!value||!info)return;
       const raw={account:value,parsed:info};
       authorities.push({chain:"solana",mint_address:mint,token_program:value.owner||null,decimals:num(info.decimals),supply_raw:num(info.supply),mint_authority:info.mintAuthority||null,freeze_authority:info.freezeAuthority||null,is_initialized:info.isInitialized??null,provider:"Solana Mainnet RPC",source_url:"Solana JSON-RPC getAccountInfo encoding=jsonParsed",observed_at:now(),raw,payload_sha256:await sha(raw)});
     }catch(e){errors.push({provider:"Solana RPC getAccountInfo",mint,error:String((e as any)?.message||e).slice(0,200)});}
-  }
-  // Virtual reserves are recorded only when explicitly decoded from a real Pump.fun/PumpSwap event.
+  });
   for(const t of recent||[]){
     if(!t.pool||t.virtual_token_reserves==null||t.virtual_quote_reserves==null)continue;
     const raw={source:"decoded_trades",signature:t.signature,virtual_token_reserves:t.virtual_token_reserves,virtual_quote_reserves:t.virtual_quote_reserves};
@@ -160,12 +159,12 @@ Deno.serve(async(req:Request)=>{
   const secret=await rpc("trench_worker_get_secrets",{});
   if(!secret?.ingest_secret||req.headers.get("x-trench-worker-secret")!==secret.ingest_secret)return response({ok:false,error:"unauthorized"},401);
   const symbols=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT"];
-  for(const s of symbols){try{await binanceSpot(s);}catch(e){errors.push({provider:"Binance Spot",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}}
-  for(const s of ["BTCUSDT","ETHUSDT","SOLUSDT"]){try{await binanceFutures(s);}catch(e){errors.push({provider:"Binance USD-M Futures",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}}
+  await mapLimit(symbols,3,async s=>{try{await binanceSpot(s);}catch(e){errors.push({provider:"Binance Spot",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}});
+  await mapLimit(["BTCUSDT","ETHUSDT","SOLUSDT"],3,async s=>{try{await binanceFutures(s);}catch(e){errors.push({provider:"Binance USD-M Futures",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}});
   const cursors=await rpc("mc_market_data_claim_cursors",{p_limit:4});
   const backfillResults=[];
   for(const c of cursors||[]){try{backfillResults.push(await binanceCandlePage(c));}catch(e){const error=String((e as any)?.message||e).slice(0,220);errors.push({provider:c.provider,instrument:c.instrument_key,error});await rpc("mc_market_data_advance_cursor",{p_provider:c.provider,p_instrument_key:c.instrument_key,p_timeframe:c.timeframe,p_next_start_ms:c.next_start_ms,p_error:error});}}
-  for(const symbol of ["GC=F","SI=F","HG=F","^GSPC","^DJI","^IXIC"]){try{await yahooHistory(symbol);}catch(e){errors.push({provider:"Yahoo Finance Chart",symbol,error:String((e as any)?.message||e).slice(0,220)});}}
+  await mapLimit(["GC=F","SI=F","HG=F","^GSPC","^DJI","^IXIC"],3,async symbol=>{try{await yahooHistory(symbol);}catch(e){errors.push({provider:"Yahoo Finance Chart",symbol,error:String((e as any)?.message||e).slice(0,220)});}});
   try{await dexScreenerAndAuthorities();}catch(e){errors.push({provider:"DEX and token metadata",error:String((e as any)?.message||e).slice(0,220)});}
   const status=errors.length===0?"success":(observations.length+candles.length+orderbooks.length+pools.length+authorities.length)>0?"partial":"error";
   const result=await rpc("mc_market_data_ingest",{
