@@ -4,7 +4,7 @@ create table if not exists market_data.candle_outcomes (
 );
 create index if not exists market_candle_outcomes_instrument_time_idx on market_data.candle_outcomes(instrument_key,timeframe,entry_at desc);
 create or replace function public.mc_market_data_refresh_outcomes()
-returns jsonb language plpgsql security definer set search_path=market_data,public,pg_temp as $$
+returns jsonb language plpgsql security definer set search_path=market_data,public,pg_temp set statement_timeout='30s' as $
 declare n int:=0;total int:=0;labelled int:=0;
 begin
  with ordered as (
