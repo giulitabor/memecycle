@@ -43,6 +43,7 @@ async function solana(method:string,params:any[]) {
 }
 const observations:any[]=[],candles:any[]=[],orderbooks:any[]=[],pools:any[]=[],authorities:any[]=[],trades:any[]=[];
 const tradeCursors=new Map<string,any>();
+const tradeCursorUpdates:any[]=[];
 const errors:any[]=[];
 async function addObservation(x:any) {
   observations.push({...x,payload_sha256:await sha(x.raw)});
@@ -85,7 +86,7 @@ async function binanceSpot(symbol:string) {
     await addTrade({provider:"Binance Spot Market Data",chain:null,venue:"Binance Spot",instrument_key:key,trade_id:id,signature:null,event_index:null,pool_address:null,base_mint:null,quote_mint:null,side:t.m?"sell":"buy",event_at:iso(t.T),slot:null,price,base_quantity:qty,quote_quantity:price!==null&&qty!==null?price*qty:null,quote_asset:symbol.endsWith("USDT")?"USDT":null,buyer_is_maker:Boolean(t.m),source_url:aggUrl,raw});
   }
   const nextId=aggTrades?.length?Number(aggTrades[aggTrades.length-1].a)+1:cursor?.next_from_id??null;
-  await rpc("mc_market_data_advance_trade_cursor",{p_instrument_key:key,p_next_from_id:nextId,p_bootstrapped:true,p_error:null});
+  tradeCursorUpdates.push({instrument_key:key,next_from_id:nextId,bootstrapped:true});
 }
 async function binanceFutures(symbol:string) {
   const key=`binance:um:${symbol}`;
@@ -137,8 +138,7 @@ async function binanceCandlePage(c:any) {
     candles.push({provider:isFuture?"Binance USD-M Futures":"Binance Spot Market Data",source_url:url,instrument_key:c.instrument_key,venue:isFuture?"Binance Futures":"Binance Spot",market_type:c.market_type,timeframe:c.timeframe,open_at:iso(k[0]),close_at:iso(k[6]),open:num(k[1]),high:num(k[2]),low:num(k[3]),close:num(k[4]),volume:num(k[5]),quote_volume:num(k[7]),trade_count:num(k[8]),delay_status:"exchange_timestamped",raw:k});
   }
   const next=rows?.length?Number(rows[rows.length-1][0])+3600000:Number(c.next_start_ms);
-  const result=await rpc("mc_market_data_advance_cursor",{p_provider:c.provider,p_instrument_key:c.instrument_key,p_timeframe:c.timeframe,p_next_start_ms:next,p_error:null});
-  return {instrument:c.instrument_key,rows:rows?.length||0,next_start_ms:next,completed:result};
+  return {provider:c.provider,instrument:c.instrument_key,timeframe:c.timeframe,rows:rows?.length||0,next_start_ms:next};
 }
 async function dexScreenerAndAuthorities() {
   const recent=await rpc("mc_market_data_recent_trades",{p_limit:150});
@@ -226,7 +226,14 @@ Deno.serve(async(req:Request)=>{
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
       synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,errors:errors.slice(0,50)}}
   });
-  const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});
+  for(const cursor of backfillResults){
+    const completed=await rpc("mc_market_data_advance_cursor",{p_provider:cursor.provider,p_instrument_key:cursor.instrument,p_timeframe:cursor.timeframe,p_next_start_ms:cursor.next_start_ms,p_error:null});
+    cursor.completed=completed;
+  }
+    const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});
+  for(const cursor of tradeCursorUpdates){
+    await rpc("mc_market_data_advance_trade_cursor",{p_instrument_key:cursor.instrument_key,p_next_from_id:cursor.next_from_id,p_bootstrapped:cursor.bootstrapped,p_error:null});
+  }
   return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
  }catch(e){return response({ok:false,error:String((e as any)?.message||e).slice(0,800)},500);}
 });
