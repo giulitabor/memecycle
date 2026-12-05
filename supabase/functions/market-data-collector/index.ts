@@ -263,9 +263,12 @@ Deno.serve(async(req:Request)=>{
     cursor.completed=completed;
   }
     const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});
+  let outcomeRefresh:any=null;
+  try{outcomeRefresh=await rpc("mc_market_data_refresh_outcomes",{});}
+  catch(e){errors.push({provider:"market_data.candle_outcomes",error:String((e as any)?.message||e).slice(0,250)});}
   for(const cursor of tradeCursorUpdates){
     await rpc("mc_market_data_advance_trade_cursor",{p_instrument_key:cursor.instrument_key,p_next_from_id:cursor.next_from_id,p_bootstrapped:cursor.bootstrapped,p_error:null});
   }
-  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
+  return response({ok:true,status,counts:result,trades_written:tradesWritten,outcome_refresh:outcomeRefresh,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
  }catch(e){return response({ok:false,error:String((e as any)?.message||e).slice(0,800)},500);}
 });
