@@ -235,6 +235,36 @@ async function captureLiquidations(windowMs=8000) {
   });
   return {window_ms:Date.now()-started,observations:observations.filter(x=>x.observation_type==="liquidation").length};
 }
+
+async function pumpDataLargeTrades(){
+  const cursor=await rpc("mc_pumpdata_get_cursor",{p_feed:"large_trades"});
+  const initialSince=Number(cursor?.next_since||Math.floor(Date.now()/1000)-3600);
+  let since=initialSince,keptSince:number|null=null,received=0,pages=0,error:string|null=null;
+  for(;pages<3;pages++){
+    const url=`https://pumpdata.fun/trades/large.json?since=${since}&min_usd=1000`;
+    const payload=await get(url);
+    const kept=payload?.kept_since?Math.floor(Date.parse(payload.kept_since)/1000):null;
+    if(kept!==null&&Number.isFinite(kept))keptSince=kept;
+    for(const t of (Array.isArray(payload?.trades)?payload.trades:[])){
+      const mint=String(t?.mint||"");
+      const ts=num(t?.ts)??(t?.at?Math.floor(Date.parse(t.at)/1000):null);
+      if(!mint||ts===null||!["buy","sell"].includes(String(t?.side||"")))continue;
+      const stable={slot:t.slot,ts,wallet:t.wallet,mint,side:t.side,sol:t.sol,usd:t.usd,venue:t.venue};
+      const tradeId=await sha(stable);
+      const raw={...t,provider:"PumpData",provider_endpoint:"/trades/large.json",minimum_usd:1000,retrieved_at:now()};
+      await addTrade({provider:"PumpData Large Trade Feed",chain:"solana",venue:t.venue||null,instrument_key:`solana:token:${mint}`,trade_id:tradeId,signature:null,event_index:null,pool_address:null,base_mint:mint,quote_mint:"So11111111111111111111111111111111111111112",side:t.side,event_at:new Date(ts*1000).toISOString(),slot:num(t.slot),price:null,base_quantity:null,quote_quantity:num(t.sol),quote_asset:"SOL",buyer_is_maker:null,source_url:url,raw});
+      received++;
+    }
+    const next=num(payload?.next_since);
+    const previous=since;
+    if(next!==null&&next>since)since=next;
+    if(!payload?.more)break;
+    if(next===null||next<=previous){error="non_advancing_provider_cursor";break;}
+  }
+  const gapSeconds=keptSince!==null&&keptSince>initialSince?keptSince-initialSince:0;
+  if(gapSeconds>0)error=`provider_retention_gap_seconds:${gapSeconds}`;
+  return {feed:"PumpData",pages:pages+1,trades:received,next_since:since,kept_since:keptSince,retention_gap_seconds:gapSeconds,error};
+}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return response({ok:true});
  if(req.method!=="POST")return response({ok:false,error:"method_not_allowed"},405);
@@ -254,15 +284,17 @@ Deno.serve(async(req:Request)=>{
   const yahooDue=await rpc("mc_market_data_yahoo_due",{});
   if(yahooDue)await mapLimit(["GC=F","SI=F","HG=F","^GSPC","^DJI","^IXIC"],3,async symbol=>{try{await yahooHistory(symbol);}catch(e){errors.push({provider:"Yahoo Finance Chart",symbol,error:String((e as any)?.message||e).slice(0,220)});}});
   try{await dexScreenerAndAuthorities();}catch(e){errors.push({provider:"DEX and token metadata",error:String((e as any)?.message||e).slice(0,220)});}
+  let pumpdataLargeTradeStatus:any={pages:0,trades:0};
+  try{pumpdataLargeTradeStatus=await pumpDataLargeTrades();}catch(e){const error=String((e as any)?.message||e).slice(0,220);errors.push({provider:"PumpData Large Trade Feed",error});pumpdataLargeTradeStatus={error};}
   let liquidationStream={window_ms:0,observations:0};
   try{liquidationStream=await captureLiquidations(5000);}catch(e){errors.push({provider:"Binance USD-M liquidation stream",error:String((e as any)?.message||e).slice(0,220)});}
   const status=errors.length===0?"success":(observations.length+candles.length+orderbooks.length+pools.length+authorities.length)>0?"partial":"error";
   const result=await rpc("mc_market_data_ingest",{
     p_observations:observations,p_candles:candles,p_orderbooks:orderbooks,p_pool_snapshots:pools,p_token_authorities:authorities,
     p_run:{provider:"multi-provider-real-market-data",started_at:started,status,error:errors.length?errors.slice(0,30):null,
-      metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Jupiter Swap API v2","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
+      metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Jupiter Swap API v2","PumpData Large Trade Feed (minimum USD 1,000)","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
-      synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,jupiter_quotes:jupiterQuoteStatus,errors:errors.slice(0,50)}}
+      synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,pumpdata_large_trades:pumpdataLargeTradeStatus,jupiter_quotes:jupiterQuoteStatus,errors:errors.slice(0,50)}}
   });
   for(const cursor of backfillResults){
     const completed=await rpc("mc_market_data_advance_cursor",{p_provider:cursor.provider,p_instrument_key:cursor.instrument,p_timeframe:cursor.timeframe,p_next_start_ms:cursor.next_start_ms,p_error:null});
@@ -276,6 +308,9 @@ Deno.serve(async(req:Request)=>{
   for(const cursor of tradeCursorUpdates){
     await rpc("mc_market_data_advance_trade_cursor",{p_instrument_key:cursor.instrument_key,p_next_from_id:cursor.next_from_id,p_bootstrapped:cursor.bootstrapped,p_error:null});
   }
-  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
+  if(pumpdataLargeTradeStatus?.next_since!==undefined){
+    await rpc("mc_pumpdata_update_cursor",{p_feed:"large_trades",p_next_since:pumpdataLargeTradeStatus.next_since,p_kept_since:pumpdataLargeTradeStatus.kept_since,p_error:pumpdataLargeTradeStatus.error||null});
+  }
+  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","PumpData Large Trade Feed","Solana Mainnet RPC"]});
  }catch(e){return response({ok:false,error:String((e as any)?.message||e).slice(0,800)},500);}
 });
