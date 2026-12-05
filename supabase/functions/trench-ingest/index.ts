@@ -3,7 +3,7 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const ALLOWED_ORIGIN = "https://trench-intelligence-giuliataborelli-blips-projects.vercel.app";
 const WSOL = "So11111111111111111111111111111111111111112";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const PROGRAMS = {pump:"6EF8rrecthR5Dkzonn8Nwu78hRvfCKubJ14M5uBEwF6P",pumpSwap:"pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"};
+const PROGRAMS = {pump:"6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",pumpSwap:"pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"};
 const cors = {"Access-Control-Allow-Origin":ALLOWED_ORIGIN,"Access-Control-Allow-Headers":"content-type, x-trench-ingest-secret","Access-Control-Allow-Methods":"POST, OPTIONS","Vary":"Origin"};
 function json(body,status=200){return new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});}
 async function rpc(name,args){
