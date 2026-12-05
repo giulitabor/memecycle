@@ -175,6 +175,7 @@ Deno.serve(async(req:Request)=>{
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
       synthetic_data:false,interpolation:false,backfill:backfillResults,errors:errors.slice(0,50)}}
   });
-  const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});\n  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
+  const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});
+  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
  }catch(e){return response({ok:false,error:String((e as any)?.message||e).slice(0,800)},500);}
 });
