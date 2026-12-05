@@ -142,8 +142,37 @@ async function binanceCandlePage(c:any) {
   const next=rows?.length?Number(rows[rows.length-1][0])+3600000:Number(c.next_start_ms);
   return {provider:c.provider,instrument:c.instrument_key,timeframe:c.timeframe,rows:rows?.length||0,next_start_ms:next};
 }
+async function jupiterRouteQuotes(recent:any[]) {
+  const tokens=[...new Map((recent||[]).filter((t:any)=>t.token_mint&&Number.isFinite(Number(t.token_decimals))).map((t:any)=>[t.token_mint,{mint:t.token_mint,decimals:Number(t.token_decimals)}])).values()].slice(0,2);
+  const solMint="So11111111111111111111111111111111111111112";
+  let requestCount=0;
+  for(const token of tokens){
+    for(const side of ["buy","sell"]){
+      if(requestCount>0)await new Promise(resolve=>setTimeout(resolve,2100));
+      const inputMint=side==="buy"?solMint:token.mint;
+      const outputMint=side==="buy"?token.mint:solMint;
+      const amount=side==="buy"?"100000000":String(10n**BigInt(token.decimals));
+      const params=new URLSearchParams({inputMint,outputMint,amount});
+      const url=`https://api.jup.ag/swap/v2/order?${params.toString()}`;
+      try{
+        const quote=await get(url);requestCount++;
+        if(!quote?.inAmount||!quote?.outAmount)throw new Error(quote?.error||"quote_missing_amounts");
+        const inQty=Number(scaledDecimal(quote.inAmount,side==="buy"?9:token.decimals));
+        const outQty=Number(scaledDecimal(quote.outAmount,side==="buy"?token.decimals:9));
+        if(!Number.isFinite(inQty)||!Number.isFinite(outQty)||inQty<=0||outQty<=0)throw new Error("invalid_quote_amounts");
+        const impliedPrice=side==="buy"?inQty/outQty:outQty/inQty;
+        const raw={...quote,side,inputMint,outputMint,inputAmountRaw:String(quote.inAmount),outputAmountRaw:String(quote.outAmount),
+          quote_source:"Jupiter Swap API v2 /order",quote_only:true,transaction_not_requested:true,execution_performed:false,retrieved_at:now()};
+        await addObservation({provider:"Jupiter Swap API v2",provider_endpoint:`/swap/v2/order:${side}`,source_url:url,instrument_key:`solana:token:${token.mint}`,market_type:"dex_aggregated_route",observation_type:"quote",event_at:null,provider_event_at:null,delay_status:"unknown",observed_lag_ms:null,bid:side==="sell"?impliedPrice:null,ask:side==="buy"?impliedPrice:null,price:impliedPrice,raw});
+      }catch(e){errors.push({provider:"Jupiter Swap API v2",mint:token.mint,side,error:String((e as any)?.message||e).slice(0,220)});}
+      requestCount++;
+    }
+  }
+  return {tokens:tokens.length,requests:requestCount,rate_limit_policy:"keyless 0.5 requests/second; 2.1s spacing",executed:false};
+}
 async function dexScreenerAndAuthorities() {
   const recent=await rpc("mc_market_data_recent_trades",{p_limit:150});
+  const jupiterQuotes=await jupiterRouteQuotes(recent);
   const mints=[...new Set((recent||[]).map((x:any)=>x.token_mint).filter(Boolean))].slice(0,10);
   await mapLimit(mints,4,async mint=>{
     try{
@@ -224,9 +253,9 @@ Deno.serve(async(req:Request)=>{
   const result=await rpc("mc_market_data_ingest",{
     p_observations:observations,p_candles:candles,p_orderbooks:orderbooks,p_pool_snapshots:pools,p_token_authorities:authorities,
     p_run:{provider:"multi-provider-real-market-data",started_at:started,status,error:errors.length?errors.slice(0,30):null,
-      metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
+      metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Jupiter Swap API v2","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
-      synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,errors:errors.slice(0,50)}}
+      synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,jupiter_quotes:jupiterQuotes,errors:errors.slice(0,50)}}
   });
   for(const cursor of backfillResults){
     const completed=await rpc("mc_market_data_advance_cursor",{p_provider:cursor.provider,p_instrument_key:cursor.instrument,p_timeframe:cursor.timeframe,p_next_start_ms:cursor.next_start_ms,p_error:null});
