@@ -27,7 +27,7 @@ Deno.serve(async (req: Request) => {
     if (!secrets?.ingest_secret || supplied !== secrets.ingest_secret) return response({ok:false,error:"unauthorized"},401);
     const queue = await db("trench_worker_get_market_history_queue",{p_limit:3});
     if (!Array.isArray(queue) || queue.length===0) return response({ok:true,skipped:true,reason:"history_queue_empty"});
-    const targetStart = Math.floor(Date.now()/1000)-30*86400;
+    const targetStart = Math.floor(Date.now()/1000)-90*86400;
     const results: any[] = [];
     for (let index=0; index<queue.length; index++) {
       const pool=queue[index];
