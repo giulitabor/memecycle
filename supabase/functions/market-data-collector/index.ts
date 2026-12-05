@@ -155,7 +155,7 @@ async function jupiterRouteQuotes(recent:any[]) {
       const params=new URLSearchParams({inputMint,outputMint,amount});
       const url=`https://api.jup.ag/swap/v2/order?${params.toString()}`;
       try{
-        const quote=await get(url);requestCount++;
+        const quote=await get(url);
         if(!quote?.inAmount||!quote?.outAmount)throw new Error(quote?.error||"quote_missing_amounts");
         const inQty=Number(scaledDecimal(quote.inAmount,side==="buy"?9:token.decimals));
         const outQty=Number(scaledDecimal(quote.outAmount,side==="buy"?token.decimals:9));
