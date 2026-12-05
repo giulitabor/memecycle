@@ -73,6 +73,12 @@ Observed hourly OHLCV is backfilled for Solana pools to a 90-day target. The bac
 - `getAccountInfo` with `jsonParsed` is used for mint decimals, supply, mint authority and freeze authority.
 - Pump.fun/PumpSwap virtual reserves are stored only when explicitly present in decoded program events and are labelled as virtual reserves. They are not represented as actual withdrawable pool reserves.
 
+### Quote units and freshness
+
+Each quote observation now carries an explicit `quote_asset` field. Binance spot/perpetual prices are denominated in USDT; Yahoo Finance instrument prices are USD references; Jupiter token route quotes are denominated in SOL. Historical rows created before this field existed remain null rather than having their units guessed.
+
+A provider's successful retrieval status is separate from market-data delay. For example, a recent Binance REST quote can be successfully retrieved while its market-event delay remains `unknown`.
+
 ## Unified storage
 
 Schema: `market_data`
@@ -88,6 +94,17 @@ Schema: `market_data`
 - `backfill_cursors` and `trade_cursors`: resumable historical and incremental ingestion cursors.
 
 The private summary RPC `mc_market_data_summary()` exposes counts, provider health, latest quote observations, candle coverage and trade coverage to the Agentic Terminal. Raw provider payloads remain in the database, not in the public dashboard response.
+
+## Cross-asset candle outcomes
+
+The `market_data.candle_outcomes` table labels each observed 1h and 1d candle:
+- 1h bars: 1h, 6h, 24h and 7d forward terminal returns, maximum favourable excursion and maximum adverse excursion.
+- 1d bars: 1, 5 and 20 observed-session forward outcomes.
+- Features are strictly backward-looking: prior-bar returns, candle range, volume and prior-window average volume.
+- Hourly outcomes require exact continuous hourly bars. Missing intervals are censored; daily labels count observed sessions, so weekends and market holidays are not filled.
+- No synthetic candles or future observations are used as features.
+
+The separate Solana DEX outcome table continues to label pool-level hourly paths. The two datasets are not merged because their quote units, venue microstructure and observation semantics differ.
 
 ## Known coverage gaps
 
