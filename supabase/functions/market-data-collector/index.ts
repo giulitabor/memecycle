@@ -61,7 +61,7 @@ async function binanceSpot(symbol:string) {
   const received=now();
   const bid=num(book.bidPrice),ask=num(book.askPrice);
   await addObservation({provider:"Binance Spot Market Data",provider_endpoint:"/api/v3/ticker/bookTicker",source_url:`${BINANCE_SPOT}/api/v3/ticker/bookTicker?symbol=${symbol}`,instrument_key:key,market_type:"spot",observation_type:"quote",event_at:null,provider_event_at:null,delay_status:"unknown",observed_lag_ms:null,bid,ask,last_price:null,price:null,raw:{book,ticker},});
-  await addObservation({provider:"Binance Spot Market Data",provider_endpoint:"/api/v3/ticker/24hr",source_url:`${BINANCE_SPOT}/api/v3/ticker/24hr?symbol=${symbol}`,instrument_key:key,market_type:"spot",observation_type:"ticker",event_at:iso(ticker.closeTime),provider_event_at:iso(ticker.closeTime),delay_status:"exchange_timestamped",observed_lag_ms:ticker.closeTime?Date.now()-Number(ticker.closeTime):null,bid:null,ask:null,last_price:num(ticker.lastPrice),price:num(ticker.lastPrice),volume_24h:num(ticker.volume),raw:ticker});
+  await addObservation({provider:"Binance Spot Market Data",provider_endpoint:"/api/v3/ticker/24hr",source_url:`${BINANCE_SPOT}/api/v3/ticker/24hr?symbol=${symbol}`,instrument_key:key,market_type:"spot",observation_type:"ticker",event_at:null,provider_event_at:null,delay_status:"unknown",observed_lag_ms:null,bid:null,ask:null,last_price:num(ticker.lastPrice),price:num(ticker.lastPrice),volume_24h:num(ticker.volume),raw:ticker});
   const bids=depth.bids||[],asks=depth.asks||[];
   const bidDepth=bids.reduce((s:any,l:any[])=>s+Number(l[0])*Number(l[1]),0);
   const askDepth=asks.reduce((s:any,l:any[])=>s+Number(l[0])*Number(l[1]),0);
@@ -121,7 +121,7 @@ async function binanceCandlePage(c:any) {
   return {instrument:c.instrument_key,rows:rows?.length||0,next_start_ms:next,completed:result};
 }
 async function dexScreenerAndAuthorities() {
-  const recent=await rest("decoded_trades?select=token_mint,pool,quote_mint,virtual_token_reserves,virtual_quote_reserves,token_decimals,quote_decimals,block_time,venue&token_mint=not.is.null&order=block_time.desc&limit=150","trench_intelligence");
+  const recent=await rpc("mc_market_data_recent_trades",{p_limit:150});
   const mints=[...new Set((recent||[]).map((x:any)=>x.token_mint).filter(Boolean))].slice(0,25);
   for(const mint of mints){
     try{
@@ -129,8 +129,8 @@ async function dexScreenerAndAuthorities() {
       const pairs=await get(url);
       for(const pair of (Array.isArray(pairs)?pairs:[]).slice(0,5)){
         const pairAddress=pair.pairAddress;if(!pairAddress)continue;
-        const observed=pair.pairCreatedAt?iso(pair.pairCreatedAt):null;
-        const raw={...pair,token_mint_requested:mint};
+        const observed=null;
+        const raw={...pair,token_mint_requested:mint,pair_created_at:pair.pairCreatedAt||null,retrieved_at:now()};
         await addPool({provider:"DexScreener",source_url:url,chain:"solana",venue:pair.dexId||null,pool_address:pairAddress,base_mint:pair.baseToken?.address||null,quote_mint:pair.quoteToken?.address||null,observed_at:observed,price_usd:num(pair.priceUsd),liquidity_usd:num(pair.liquidity?.usd),base_reserve:null,quote_reserve:null,volume_24h_usd:num(pair.volume?.h24),buys_24h:num(pair.txns?.h24?.buys),sells_24h:num(pair.txns?.h24?.sells),reserve_source:null,raw});
         await addObservation({provider:"DexScreener",provider_endpoint:"/token-pairs/v1/solana/{tokenAddress}",source_url:url,instrument_key:`solana:token:${mint}`,market_type:"dex_spot",observation_type:"pool_market",event_at:observed,provider_event_at:observed,delay_status:"delayed_or_unknown",observed_lag_ms:observed?Date.now()-Date.parse(observed):null,price:num(pair.priceUsd),liquidity_usd:num(pair.liquidity?.usd),volume_24h:num(pair.volume?.h24),raw});
       }
