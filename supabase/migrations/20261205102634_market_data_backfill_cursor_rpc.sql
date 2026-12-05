@@ -1,0 +1,9 @@
+create or replace function public.mc_market_data_claim_cursors(p_limit integer default 2) returns table(provider text,instrument_key text,market_type text,timeframe text,next_start_ms bigint,target_start_ms bigint) language sql security definer set search_path=market_data,public,pg_temp as $$
+ select c.provider,c.instrument_key,c.market_type,c.timeframe,c.next_start_ms,c.target_start_ms from market_data.backfill_cursors c where not c.completed and (c.last_fetched_at is null or c.last_fetched_at<now()-interval '10 minutes') order by c.last_fetched_at nulls first,c.provider,c.instrument_key limit greatest(1,least(coalesce(p_limit,2),5));
+$$;
+create or replace function public.mc_market_data_advance_cursor(p_provider text,p_instrument_key text,p_timeframe text,p_next_start_ms bigint,p_error text default null) returns boolean language plpgsql security definer set search_path=market_data,public,pg_temp as $$
+declare done boolean;begin update market_data.backfill_cursors set next_start_ms=coalesce(p_next_start_ms,next_start_ms),completed=(p_error is null and coalesce(p_next_start_ms,next_start_ms)>=floor(extract(epoch from now()-interval '1 hour')*1000)::bigint),last_error=p_error,last_fetched_at=now(),updated_at=now() where provider=p_provider and instrument_key=p_instrument_key and timeframe=p_timeframe returning completed into done;return coalesce(done,false);end $$;
+revoke all on function public.mc_market_data_claim_cursors(integer) from public,anon,authenticated;
+revoke all on function public.mc_market_data_advance_cursor(text,text,text,bigint,text) from public,anon,authenticated;
+grant execute on function public.mc_market_data_claim_cursors(integer) to service_role;
+grant execute on function public.mc_market_data_advance_cursor(text,text,text,bigint,text) to service_role;
