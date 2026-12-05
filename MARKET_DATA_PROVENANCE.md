@@ -53,6 +53,15 @@ Endpoint: `https://api.dexscreener.com/token-pairs/v1/solana/{tokenAddress}`
 
 Collected fields include token mint, pair/pool address, venue, quoted USD price, reported USD liquidity, 24-hour volume, and reported buy/sell counts. These are provider-reported pool-market snapshots; event timestamp is not supplied consistently, so event time remains null and retrieval time is recorded by the database. DexScreener does not supply the actual base/quote reserve amounts in this endpoint. Those fields remain null.
 
+### Jupiter Swap API v2 route quotes
+Endpoint: `https://api.jup.ag/swap/v2/order`
+
+- Keyless public requests are used at a maximum of 0.5 requests per second, with spacing between calls.
+- The collector requests a SOL-to-token buy route and a token-to-SOL sell route for a small rotating set of recent active tokens.
+- The returned input/output amounts, route plan, price impact and raw response are preserved. The implied buy-side ask and sell-side bid are stored separately.
+- No taker wallet is supplied, no transaction is requested or signed, and no swap is executed. A route quote is not a guaranteed fill; it can change before a transaction is built or submitted.
+- Delay is labelled `unknown` because the quote response does not provide a matching-engine event timestamp.
+
 ### GeckoTerminal
 Endpoint: `https://api.geckoterminal.com/api/v2/networks/solana/pools/{pool}/ohlcv/hour`
 
@@ -85,7 +94,7 @@ The private summary RPC `mc_market_data_summary()` exposes counts, provider heal
 - Binance aggregate trade capture starts from its bootstrap page and continues forward by trade ID; a deep 90-day CEX trade tape is not yet complete.
 - Binance order books are REST snapshots, not a continuously sequenced local order book.
 - Liquidation stream coverage is sampled in 8-second windows every five minutes and cannot be treated as complete.
-- No public DEX router quote provider has yet been wired into the terminal. DexScreener prices/liquidity are not executable quotes.
+- Jupiter route quotes are now captured for a small rotating set of active Solana tokens. Coverage is rate-limited and not universal; DexScreener prices/liquidity remain reference snapshots, not executable quotes.
 - Solana pool reserve decoding is not yet implemented for every Raydium, Meteora and Orca account layout. Missing reserves stay null.
 - Yahoo Finance daily bars do not provide executable metal/index quotes or depth.
 - No direct credit-spread, GPU spot, hyperscaler CapEx, or cross-venue futures basis coverage is configured.
