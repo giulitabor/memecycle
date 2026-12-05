@@ -42,6 +42,12 @@ async function researchSummary(res) {
     });
     if(!historicalResponse.ok) throw new Error("Historical outcome aggregate RPC HTTP "+historicalResponse.status);
     const historicalOutcomes = await historicalResponse.json();
+    const marketDataResponse = await fetch(base.origin+"/rest/v1/rpc/mc_market_data_summary",{
+      method:"POST",headers:{...headers,"content-type":"application/json","Content-Profile":"public","Accept-Profile":"public"},
+      body:"{}",signal:AbortSignal.timeout(12000)
+    });
+    if(!marketDataResponse.ok) throw new Error("Market data aggregate RPC HTTP "+marketDataResponse.status);
+    const marketData = await marketDataResponse.json();
     const eventTypes = {};
     for (const row of signals.rows) eventTypes[row.event_type] = (eventTypes[row.event_type] || 0) + 1;
     const tokens = new Set(snapshots.rows.filter(x=>x.chain&&x.mint).map(x=>x.chain+"|"+x.mint));
@@ -107,7 +113,15 @@ async function researchSummary(res) {
         historical_candle_tokens:Number(historicalOutcomes?.hourly_candle_path?.tokens || 0),
         historical_pool_total:Number(historicalOutcomes?.pool_backfill?.total || 0),
         historical_pool_completed:Number(historicalOutcomes?.pool_backfill?.completed || 0),
-        historical_candles:Number(historicalOutcomes?.pool_backfill?.candles_saved || 0)
+        historical_candles:Number(historicalOutcomes?.pool_backfill?.candles_saved || 0),
+        market_observations:Number(marketData?.counts?.observations || 0),
+        market_candles:Number(marketData?.counts?.candles || 0),
+        market_trades:Number(marketData?.counts?.trades || 0),
+        market_orderbooks:Number(marketData?.counts?.orderbooks || 0),
+        market_pool_snapshots:Number(marketData?.counts?.pool_snapshots || 0),
+        market_authority_snapshots:Number(marketData?.counts?.authority_snapshots || 0),
+        market_backfill_pending:Number(marketData?.counts?.backfill_pending || 0),
+        market_backfill_completed:Number(marketData?.counts?.backfill_completed || 0)
       },
       event_types:eventTypes,
       last_signal_at:lastSignal,
@@ -116,6 +130,7 @@ async function researchSummary(res) {
       onchain_latest_trade_at:lastOnchainTrade,
       trench,
       historical_outcomes:historicalOutcomes,
+      market_data:marketData,
       onchain_ingestion_runs:[{run_type:"trench_headless",status:Number(trench?.runs?.non_success_24h||0)>0?"partial":"succeeded",finished_at:trench?.runs?.latest_finished_at||null,error_count:Number(trench?.runs?.non_success_24h||0)}],
       onchain_program_cursors:trench?.ingestion?.programs || [],
       ingestion_sources:walletSourceStatus,
