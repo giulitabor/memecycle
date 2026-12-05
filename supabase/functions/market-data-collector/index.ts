@@ -152,6 +152,31 @@ async function dexScreenerAndAuthorities() {
     await addPool({provider:"Solana Mainnet RPC (decoded program event)",source_url:"Solana RPC getTransaction; Pump.fun/PumpSwap official IDL event",chain:"solana",venue:t.venue,pool_address:t.pool,base_mint:t.token_mint,quote_mint:t.quote_mint,observed_at:t.block_time,price_usd:null,liquidity_usd:null,base_reserve:Number(t.virtual_token_reserves)/Math.pow(10,Number(t.token_decimals||0)),quote_reserve:Number(t.virtual_quote_reserves)/Math.pow(10,Number(t.quote_decimals||9)),volume_24h_usd:null,buys_24h:null,sells_24h:null,reserve_source:"onchain_virtual_reserves_from_decoded_event",raw});
   }
 }
+async function captureLiquidations(windowMs=8000) {
+  const url="wss://fstream.binance.com/market/ws/!forceOrder@arr";
+  const started=Date.now();
+  await new Promise<void>((resolve)=>{
+    let settled=false;
+    const finish=()=>{if(settled)return;settled=true;try{ws.close();}catch{};resolve();};
+    let ws:WebSocket;
+    try{ws=new WebSocket(url);}catch(e){errors.push({provider:"Binance USD-M liquidation stream",error:String((e as any)?.message||e).slice(0,200)});resolve();return;}
+    const timer=setTimeout(finish,windowMs);
+    ws.onmessage=async(event)=>{
+      try{
+        const payload=JSON.parse(String(event.data));
+        const msg=payload.data||payload,order=msg.o||{};
+        if(msg.e!=="forceOrder"||!order.s)return;
+        const eventTime=num(msg.E),tradeTime=num(order.T);
+        const raw={...msg,stream_source:"Binance USD-M !forceOrder@arr",sample_window_started_at:new Date(started).toISOString()};
+        await addObservation({provider:"Binance USD-M Futures",provider_endpoint:"WebSocket !forceOrder@arr",source_url:url,instrument_key:`binance:um:${order.s}`,market_type:"perpetual",observation_type:"liquidation",event_at:iso(eventTime),provider_event_at:iso(tradeTime),delay_status:"exchange_timestamped",observed_lag_ms:eventTime?Date.now()-eventTime:null,last_price:num(order.ap||order.p),raw});
+      }catch(e){errors.push({provider:"Binance USD-M liquidation stream",error:String((e as any)?.message||e).slice(0,200)});}
+    };
+    ws.onerror=()=>{errors.push({provider:"Binance USD-M liquidation stream",error:"websocket_error"});clearTimeout(timer);finish();};
+    ws.onclose=()=>{clearTimeout(timer);finish();};
+    ws.onopen=()=>{};
+  });
+  return {window_ms:Date.now()-started,observations:observations.filter(x=>x.observation_type==="liquidation").length};
+}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return response({ok:true});
  if(req.method!=="POST")return response({ok:false,error:"method_not_allowed"},405);
@@ -167,13 +192,15 @@ Deno.serve(async(req:Request)=>{
   for(const c of cursors||[]){try{backfillResults.push(await binanceCandlePage(c));}catch(e){const error=String((e as any)?.message||e).slice(0,220);errors.push({provider:c.provider,instrument:c.instrument_key,error});await rpc("mc_market_data_advance_cursor",{p_provider:c.provider,p_instrument_key:c.instrument_key,p_timeframe:c.timeframe,p_next_start_ms:c.next_start_ms,p_error:error});}}
   await mapLimit(["GC=F","SI=F","HG=F","^GSPC","^DJI","^IXIC"],3,async symbol=>{try{await yahooHistory(symbol);}catch(e){errors.push({provider:"Yahoo Finance Chart",symbol,error:String((e as any)?.message||e).slice(0,220)});}});
   try{await dexScreenerAndAuthorities();}catch(e){errors.push({provider:"DEX and token metadata",error:String((e as any)?.message||e).slice(0,220)});}
+  let liquidationStream={window_ms:0,observations:0};
+  try{liquidationStream=await captureLiquidations(8000);}catch(e){errors.push({provider:"Binance USD-M liquidation stream",error:String((e as any)?.message||e).slice(0,220)});}
   const status=errors.length===0?"success":(observations.length+candles.length+orderbooks.length+pools.length+authorities.length)>0?"partial":"error";
   const result=await rpc("mc_market_data_ingest",{
     p_observations:observations,p_candles:candles,p_orderbooks:orderbooks,p_pool_snapshots:pools,p_token_authorities:authorities,
     p_run:{provider:"multi-provider-real-market-data",started_at:started,status,error:errors.length?errors.slice(0,30):null,
       metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
-      synthetic_data:false,interpolation:false,backfill:backfillResults,errors:errors.slice(0,50)}}
+      synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,errors:errors.slice(0,50)}}
   });
   const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});
   return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
