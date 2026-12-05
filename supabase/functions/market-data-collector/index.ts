@@ -148,7 +148,7 @@ async function binanceCandlePage(c:any) {
   return {provider:c.provider,instrument:c.instrument_key,timeframe:c.timeframe,rows:rows?.length||0,next_start_ms:next};
 }
 async function jupiterRouteQuotes(recent:any[]) {
-  const tokens=[...new Map((recent||[]).filter((t:any)=>t.token_mint&&Number.isFinite(Number(t.token_decimals))).map((t:any)=>[t.token_mint,{mint:t.token_mint,decimals:Number(t.token_decimals)}])).values()].slice(0,2);
+  const tokens=[...new Map((recent||[]).filter((t:any)=>t.token_mint&&Number.isFinite(Number(t.token_decimals))).map((t:any)=>[t.token_mint,{mint:t.token_mint,decimals:Number(t.token_decimals)}])).values()].slice(0,1);
   const solMint="So11111111111111111111111111111111111111112";
   let requestCount=0;
   for(const token of tokens){
@@ -255,7 +255,7 @@ Deno.serve(async(req:Request)=>{
   if(yahooDue)await mapLimit(["GC=F","SI=F","HG=F","^GSPC","^DJI","^IXIC"],3,async symbol=>{try{await yahooHistory(symbol);}catch(e){errors.push({provider:"Yahoo Finance Chart",symbol,error:String((e as any)?.message||e).slice(0,220)});}});
   try{await dexScreenerAndAuthorities();}catch(e){errors.push({provider:"DEX and token metadata",error:String((e as any)?.message||e).slice(0,220)});}
   let liquidationStream={window_ms:0,observations:0};
-  try{liquidationStream=await captureLiquidations(8000);}catch(e){errors.push({provider:"Binance USD-M liquidation stream",error:String((e as any)?.message||e).slice(0,220)});}
+  try{liquidationStream=await captureLiquidations(5000);}catch(e){errors.push({provider:"Binance USD-M liquidation stream",error:String((e as any)?.message||e).slice(0,220)});}
   const status=errors.length===0?"success":(observations.length+candles.length+orderbooks.length+pools.length+authorities.length)>0?"partial":"error";
   const result=await rpc("mc_market_data_ingest",{
     p_observations:observations,p_candles:candles,p_orderbooks:orderbooks,p_pool_snapshots:pools,p_token_authorities:authorities,
@@ -269,12 +269,9 @@ Deno.serve(async(req:Request)=>{
     cursor.completed=completed;
   }
     const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});
-  let outcomeRefresh:any=null;
-  try{outcomeRefresh=await rpc("mc_market_data_refresh_outcomes",{});}
-  catch(e){errors.push({provider:"market_data.candle_outcomes",error:String((e as any)?.message||e).slice(0,250)});}
   for(const cursor of tradeCursorUpdates){
     await rpc("mc_market_data_advance_trade_cursor",{p_instrument_key:cursor.instrument_key,p_next_from_id:cursor.next_from_id,p_bootstrapped:cursor.bootstrapped,p_error:null});
   }
-  return response({ok:true,status,counts:result,trades_written:tradesWritten,outcome_refresh:outcomeRefresh,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
+  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
  }catch(e){return response({ok:false,error:String((e as any)?.message||e).slice(0,800)},500);}
 });
