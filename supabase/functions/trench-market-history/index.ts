@@ -25,7 +25,7 @@ Deno.serve(async (req: Request) => {
     const secrets = await db("trench_worker_get_secrets",{});
     const supplied = req.headers.get("x-trench-worker-secret") || "";
     if (!secrets?.ingest_secret || supplied !== secrets.ingest_secret) return response({ok:false,error:"unauthorized"},401);
-    const queue = await db("trench_worker_get_market_history_queue",{p_limit:3});
+    const queue = await db("trench_worker_get_market_history_queue",{p_limit:10});
     if (!Array.isArray(queue) || queue.length===0) return response({ok:true,skipped:true,reason:"history_queue_empty"});
     const targetStart = Math.floor(Date.now()/1000)-90*86400;
     const results: any[] = [];
@@ -64,7 +64,7 @@ Deno.serve(async (req: Request) => {
         });
         results.push({pool:pool.pool_address,ok:false,error});
       }
-      if(index<queue.length-1) await new Promise(resolve=>setTimeout(resolve,6000));
+      if(index<queue.length-1) await new Promise(resolve=>setTimeout(resolve,3000));
     }
     return response({ok:true,attempted:results.length,saved:results.filter(x=>x.ok).reduce((n,x)=>n+Number(x.saved||0),0),results});
   } catch (e) {
