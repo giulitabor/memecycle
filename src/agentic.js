@@ -3,7 +3,8 @@ import './agentic.css';
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let snapshot=null,busy=false;
 const tm=v=>v?new Date(v).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-const money=v=>v==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:2}).format(v);\nconst priceWithUnit=(v,u)=>v==null?'—':Number(v).toLocaleString('en-US',{maximumSignificantDigits:10})+(u?' '+u:' · unit unavailable');
+const money=v=>v==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:2}).format(v);
+const priceWithUnit=(v,u)=>v==null?'—':Number(v).toLocaleString('en-US',{maximumSignificantDigits:10})+(u?' '+u:' · unit unavailable');
 function log(k,m){const e=document.createElement('div');e.className='at-log';e.innerHTML='<time>'+tm(new Date())+'</time><b>'+esc('['+k+']')+'</b><span>'+esc(m)+'</span>';$('#terminal-log').prepend(e);while($('#terminal-log').children.length>70)$('#terminal-log').lastChild.remove();}
 function sources(d){$('#source-list').innerHTML=(d.sources||[]).map(s=>'<article class="at-source"><div><b>'+esc(s.name)+'</b><small>'+esc(s.detail)+'</small></div><span class="at-state '+(s.status==='live'?'good':'muted')+'">'+esc(s.status.toUpperCase())+'</span></article>').join('');}
 function signals(d){$('#signal-list').innerHTML=d.signals.length?d.signals.map(s=>'<article class="at-signal"><div class="at-signal-top"><b>'+esc(s.title)+'</b><span>'+esc(s.source)+'</span></div><p>'+esc(s.summary)+'</p><small>'+esc(s.detail)+'</small></article>').join(''):'<div class="at-empty">No qualifying live observations. No sample events inserted.</div>';$('#signal-count').textContent=d.signals.length+' OBSERVATIONS';}
