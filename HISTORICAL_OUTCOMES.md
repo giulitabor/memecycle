@@ -34,6 +34,19 @@ The trench-market-history Edge Function is invoked by a one-minute Supabase cron
 
 The initial queue contains 1,831 pool IDs: 662 Pump.fun pair records plus 1,169 non-Pump.fun pool IDs drawn from the public pair index and observed on-chain pool references. The pair index includes 328 PumpSwap, 65 Meteora, 13 Raydium, 5 Meteora DBC and 1 GeckoTerminal-labelled pool; additional observed pool addresses extend that set. The backfill is ongoing; counts in the Agentic Terminal are live.
 
+## Cross-asset market outcomes
+
+A second, separate dataset now covers exchange and macro-market OHLCV in `market_data.candle_outcomes`.
+
+- Binance Spot: BTC/USDT, ETH/USDT, SOL/USDT, BNB/USDT and XRP/USDT, 1-hour bars, paginated toward 90 days.
+- Binance USD-M perpetuals: BTC/USDT, ETH/USDT and SOL/USDT, 1-hour bars, paginated toward 90 days.
+- Yahoo Finance daily bars: gold futures continuous symbol GC=F, silver SI=F, copper HG=F, S&P 500, Dow Jones and NASDAQ Composite. These are delayed/unknown-delay reference bars, not executable quotes.
+- Hourly outcomes: 1h, 6h, 24h and 7d.
+- Daily outcomes: 1, 5 and 20 observed sessions.
+- Features are backward-looking; outcomes use only subsequent observed bars. Hourly labels require exact continuous intervals; missing bars are censored. Daily labels count observed sessions and do not invent weekend or holiday candles.
+
+The market-data trade tape separately records Binance aggregate trades from its initial bootstrap page forward by exchange trade ID, plus decoded Pump.fun/PumpSwap on-chain swaps. It is not claimed to be a complete 90-day CEX trade archive.
+
 ## Validation policy
 
 These rows are a dataset, not a validated prediction model. Do not publish probabilities or enable execution until:
