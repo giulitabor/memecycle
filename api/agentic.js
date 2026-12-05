@@ -120,6 +120,8 @@ async function researchSummary(res) {
         market_orderbooks:Number(marketData?.counts?.orderbooks || 0),
         market_pool_snapshots:Number(marketData?.counts?.pool_snapshots || 0),
         market_authority_snapshots:Number(marketData?.counts?.authority_snapshots || 0),
+        market_candle_outcomes:Number(marketData?.counts?.candle_outcome_samples || 0),
+        market_candle_outcomes_labeled:Number(marketData?.counts?.candle_outcome_fully_labeled || 0),
         market_backfill_pending:Number(marketData?.counts?.backfill_pending || 0),
         market_backfill_completed:Number(marketData?.counts?.backfill_completed || 0)
       },
