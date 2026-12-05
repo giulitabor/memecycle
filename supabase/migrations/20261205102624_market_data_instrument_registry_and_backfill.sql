@@ -1,0 +1,30 @@
+create table if not exists market_data.backfill_cursors(provider text not null,instrument_key text not null,market_type text not null,timeframe text not null,next_start_ms bigint not null,target_start_ms bigint not null,completed boolean not null default false,last_fetched_at timestamptz,last_error text,updated_at timestamptz not null default now(),primary key(provider,instrument_key,timeframe));
+insert into market_data.instruments(instrument_key,asset_class,base_asset,quote_asset,canonical_name,exchange,exchange_symbol,contract_type,metadata) values
+('binance:spot:BTCUSDT','crypto','BTC','USDT','Bitcoin / Tether','Binance','BTCUSDT','spot','{"provider":"Binance public market data"}'),
+('binance:spot:ETHUSDT','crypto','ETH','USDT','Ether / Tether','Binance','ETHUSDT','spot','{"provider":"Binance public market data"}'),
+('binance:spot:SOLUSDT','crypto','SOL','USDT','Solana / Tether','Binance','SOLUSDT','spot','{"provider":"Binance public market data"}'),
+('binance:spot:BNBUSDT','crypto','BNB','USDT','BNB / Tether','Binance','BNBUSDT','spot','{"provider":"Binance public market data"}'),
+('binance:spot:XRPUSDT','crypto','XRP','USDT','XRP / Tether','Binance','XRPUSDT','spot','{"provider":"Binance public market data"}'),
+('binance:um:BTCUSDT','crypto_derivative','BTC','USDT','Bitcoin USD-M perpetual','Binance Futures','BTCUSDT','perpetual','{"provider":"Binance USD-M Futures"}'),
+('binance:um:ETHUSDT','crypto_derivative','ETH','USDT','Ether USD-M perpetual','Binance Futures','ETHUSDT','perpetual','{"provider":"Binance USD-M Futures"}'),
+('binance:um:SOLUSDT','crypto_derivative','SOL','USDT','Solana USD-M perpetual','Binance Futures','SOLUSDT','perpetual','{"provider":"Binance USD-M Futures"}'),
+('yahoo:GC=F','commodity','GC','USD','Gold futures continuous','Yahoo Finance','GC=F','continuous_futures','{"provider":"Yahoo Finance chart; delay not guaranteed"}'),
+('yahoo:SI=F','commodity','SI','USD','Silver futures continuous','Yahoo Finance','SI=F','continuous_futures','{"provider":"Yahoo Finance chart; delay not guaranteed"}'),
+('yahoo:HG=F','commodity','HG','USD','Copper futures continuous','Yahoo Finance','HG=F','continuous_futures','{"provider":"Yahoo Finance chart; delay not guaranteed"}'),
+('yahoo:^GSPC','index','SPX','USD','S&P 500 index','Yahoo Finance','^GSPC','index','{"provider":"Yahoo Finance chart; delay not guaranteed"}'),
+('yahoo:^DJI','index','DJI','USD','Dow Jones Industrial Average','Yahoo Finance','^DJI','index','{"provider":"Yahoo Finance chart; delay not guaranteed"}'),
+('yahoo:^IXIC','index','IXIC','USD','NASDAQ Composite','Yahoo Finance','^IXIC','index','{"provider":"Yahoo Finance chart; delay not guaranteed"}')
+on conflict(instrument_key) do update set canonical_name=excluded.canonical_name,metadata=excluded.metadata,updated_at=now();
+insert into market_data.backfill_cursors(provider,instrument_key,market_type,timeframe,next_start_ms,target_start_ms)
+select 'binance_spot','binance:spot:'||s,'spot','1h',floor(extract(epoch from now()-interval '90 days')*1000)::bigint,floor(extract(epoch from now()-interval '90 days')*1000)::bigint from unnest(array['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT','XRPUSDT']) s on conflict do nothing;
+insert into market_data.backfill_cursors(provider,instrument_key,market_type,timeframe,next_start_ms,target_start_ms)
+select 'binance_futures','binance:um:'||s,'perpetual','1h',floor(extract(epoch from now()-interval '90 days')*1000)::bigint,floor(extract(epoch from now()-interval '90 days')*1000)::bigint from unnest(array['BTCUSDT','ETHUSDT','SOLUSDT']) s on conflict do nothing;
+create or replace function public.mc_market_data_summary() returns jsonb language sql security definer set search_path=market_data,public,pg_temp as $$
+with provider_latest as (select distinct on(provider) provider,started_at,finished_at,status,observations_written,candles_written,orderbooks_written,pools_written,authorities_written,error,metadata from market_data.provider_runs order by provider,started_at desc),
+latest_quotes as (select distinct on(instrument_key) instrument_key,provider,market_type,observation_type,event_at,received_at,delay_status,bid,ask,last_price,price,mark_price,index_price,funding_rate,open_interest,basis,volume_24h,liquidity_usd from market_data.observations order by instrument_key,received_at desc),
+coverage as (select instrument_key,provider,market_type,count(*) candle_count,min(open_at) earliest,max(open_at) latest from market_data.candles group by instrument_key,provider,market_type),
+counts as (select (select count(*) from market_data.observations) observations,(select count(*) from market_data.candles) candles,(select count(*) from market_data.orderbooks) orderbooks,(select count(*) from market_data.pool_snapshots) pool_snapshots,(select count(*) from market_data.token_authorities) authority_snapshots,(select count(*) from market_data.backfill_cursors where not completed) backfill_pending,(select count(*) from market_data.backfill_cursors where completed) backfill_completed)
+select jsonb_build_object('generated_at',now(),'counts',(select to_jsonb(counts) from counts),'providers',coalesce((select jsonb_agg(to_jsonb(provider_latest) order by provider) from provider_latest),'[]'::jsonb),'latest_quotes',coalesce((select jsonb_agg(to_jsonb(latest_quotes) order by instrument_key) from latest_quotes),'[]'::jsonb),'candle_coverage',coalesce((select jsonb_agg(to_jsonb(coverage) order by instrument_key) from coverage),'[]'::jsonb),'policy',jsonb_build_object('synthetic_data',false,'interpolation',false,'missing_observations','preserved_as_gaps','delay_policy','Provider disclosure or explicit unknown; exchange event timestamps retained separately from retrieval time; never promote unknown to live.'));
+$$;
+revoke all on function public.mc_market_data_summary() from public,anon,authenticated;
+grant execute on function public.mc_market_data_summary() to service_role;
