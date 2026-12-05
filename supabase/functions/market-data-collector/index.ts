@@ -120,7 +120,7 @@ async function binanceFutures(symbol:string,includeHistory:boolean) {
   }
 }
 async function yahooHistory(symbol:string) {
-  const key=`yahoo:${symbol}`,end=Math.floor(Date.now()/1000),start=end-120*86400;
+  const key=`yahoo:${symbol}`,end=Math.floor(Date.now()/1000),start=end-365*86400;
   const url=`${YAHOO}/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${start}&period2=${end}&interval=1d&events=history`;
   const data=await get(url),result=data?.chart?.result?.[0];
   if(!result)throw new Error(`yahoo_no_chart_data_${symbol}`);
