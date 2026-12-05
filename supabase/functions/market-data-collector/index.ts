@@ -91,28 +91,32 @@ async function binanceSpot(symbol:string) {
   const nextId=aggTrades?.length?Number(aggTrades[aggTrades.length-1].a)+1:cursor?.next_from_id??null;
   tradeCursorUpdates.push({instrument_key:key,next_from_id:nextId,bootstrapped:true});
 }
-async function binanceFutures(symbol:string) {
+async function binanceFutures(symbol:string,includeHistory:boolean) {
   const key=`binance:um:${symbol}`;
-  const [premium,oi,depth,funding,oiHist]=await Promise.all([
+  const [premium,oi,depth]=await Promise.all([
     get(`${BINANCE_FUTURES}/fapi/v1/premiumIndex?symbol=${symbol}`),
     get(`${BINANCE_FUTURES}/fapi/v1/openInterest?symbol=${symbol}`),
-    get(`${BINANCE_FUTURES}/fapi/v1/depth?symbol=${symbol}&limit=20`),
-    get(`${BINANCE_FUTURES}/fapi/v1/fundingRate?symbol=${symbol}&limit=100`),
-    get(`${BINANCE_FUTURES}/futures/data/openInterestHist?symbol=${symbol}&period=1h&limit=500`)
+    get(`${BINANCE_FUTURES}/fapi/v1/depth?symbol=${symbol}&limit=20`)
   ]);
   const ts=num(premium.time),mark=num(premium.markPrice),index=num(premium.indexPrice);
   await addObservation({provider:"Binance USD-M Futures",provider_endpoint:"/fapi/v1/premiumIndex",source_url:`${BINANCE_FUTURES}/fapi/v1/premiumIndex?symbol=${symbol}`,instrument_key:key,market_type:"perpetual",quote_asset:"USDT",observation_type:"mark_price",event_at:iso(ts),provider_event_at:iso(ts),delay_status:"exchange_timestamped",observed_lag_ms:ts?Date.now()-ts:null,mark_price:mark,index_price:index,basis:mark!==null&&index!==null?mark-index:null,funding_rate:num(premium.lastFundingRate),raw:premium});
   const oiTs=num(oi.time);
   await addObservation({provider:"Binance USD-M Futures",provider_endpoint:"/fapi/v1/openInterest",source_url:`${BINANCE_FUTURES}/fapi/v1/openInterest?symbol=${symbol}`,instrument_key:key,market_type:"perpetual",quote_asset:"USDT",observation_type:"open_interest",event_at:iso(oiTs),provider_event_at:iso(oiTs),delay_status:"exchange_timestamped",observed_lag_ms:oiTs?Date.now()-oiTs:null,open_interest:num(oi.openInterest),raw:oi});
   const bids=depth.bids||[],asks=depth.asks||[];
-  await addOrderbook({provider:"Binance USD-M Futures",source_url:`${BINANCE_FUTURES}/fapi/v1/depth?symbol=${symbol}&limit=20`,instrument_key:key,market_type:"perpetual",observed_at:iso(depth.T||depth.E),update_id:String(depth.lastUpdateId),bids,asks,best_bid:num(bids[0]?.[0]),best_ask:num(asks[0]?.[0]),bid_depth_quote:bids.reduce((s:any,l:any[])=>s+Number(l[0])*Number(l[1]),0),ask_depth_quote:asks.reduce((s:any,l:any[])=>s+Number(l[0])*Number(l[1]),0),delay_status:"exchange_timestamped",raw:depth});
-  for(const f of funding||[]) {
-    const t=num(f.fundingTime);
-    await addObservation({provider:"Binance USD-M Futures",provider_endpoint:"/fapi/v1/fundingRate",source_url:`${BINANCE_FUTURES}/fapi/v1/fundingRate?symbol=${symbol}&limit=100`,instrument_key:key,market_type:"perpetual",quote_asset:"USDT",observation_type:"funding_rate",event_at:iso(t),provider_event_at:iso(t),delay_status:"exchange_timestamped",observed_lag_ms:t?Date.now()-t:null,funding_rate:num(f.fundingRate),mark_price:num(f.markPrice),raw:f});
-  }
-  for(const h of oiHist||[]) {
-    const t=num(h.timestamp);
-    await addObservation({provider:"Binance USD-M Futures",provider_endpoint:"/futures/data/openInterestHist",source_url:`${BINANCE_FUTURES}/futures/data/openInterestHist?symbol=${symbol}&period=1h&limit=500`,instrument_key:key,market_type:"perpetual",observation_type:"open_interest",event_at:iso(t),provider_event_at:iso(t),delay_status:"exchange_timestamped",observed_lag_ms:t?Date.now()-t:null,open_interest:num(h.sumOpenInterest),raw:h});
+  await addOrderbook({provider:"Binance USD-M Futures",source_url:`${BINANCE_FUTURES}/fapi/v1/depth?symbol=${symbol}&limit=20`,instrument_key:key,market_type:"perpetual",observed_at:iso(depth.T||depth.E),update_id:String(depth.lastUpdateId),bids,asks,best_bid:num(bids[0]?.[0]),best_ask:num(asks[0]?.[0]),bid_depth_quote:bids.reduce((v:any,l:any[])=>v+Number(l[0])*Number(l[1]),0),ask_depth_quote:asks.reduce((v:any,l:any[])=>v+Number(l[0])*Number(l[1]),0),delay_status:"exchange_timestamped",raw:depth});
+  if(includeHistory){
+    const [funding,oiHist]=await Promise.all([
+      get(`${BINANCE_FUTURES}/fapi/v1/fundingRate?symbol=${symbol}&limit=100`),
+      get(`${BINANCE_FUTURES}/futures/data/openInterestHist?symbol=${symbol}&period=1h&limit=500`)
+    ]);
+    for(const f of funding||[]){
+      const t=num(f.fundingTime);
+      await addObservation({provider:"Binance USD-M Futures",provider_endpoint:"/fapi/v1/fundingRate",source_url:`${BINANCE_FUTURES}/fapi/v1/fundingRate?symbol=${symbol}&limit=100`,instrument_key:key,market_type:"perpetual",quote_asset:"USDT",observation_type:"funding_rate",event_at:iso(t),provider_event_at:iso(t),delay_status:"exchange_timestamped",observed_lag_ms:t?Date.now()-t:null,funding_rate:num(f.fundingRate),mark_price:num(f.markPrice),raw:f});
+    }
+    for(const h of oiHist||[]){
+      const t=num(h.timestamp);
+      await addObservation({provider:"Binance USD-M Futures",provider_endpoint:"/futures/data/openInterestHist",source_url:`${BINANCE_FUTURES}/futures/data/openInterestHist?symbol=${symbol}&period=1h&limit=500`,instrument_key:key,market_type:"perpetual",quote_asset:"USDT",observation_type:"open_interest",event_at:iso(t),provider_event_at:iso(t),delay_status:"exchange_timestamped",observed_lag_ms:t?Date.now()-t:null,open_interest:num(h.sumOpenInterest),raw:h});
+    }
   }
 }
 async function yahooHistory(symbol:string) {
@@ -242,11 +246,13 @@ Deno.serve(async(req:Request)=>{
   for(const c of claimedTradeCursors||[])tradeCursors.set(c.exchange_symbol,c);
   const symbols=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT"];
   await mapLimit(symbols,3,async s=>{try{await binanceSpot(s);}catch(e){errors.push({provider:"Binance Spot",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}});
-  await mapLimit(["BTCUSDT","ETHUSDT","SOLUSDT"],3,async s=>{try{await binanceFutures(s);}catch(e){errors.push({provider:"Binance USD-M Futures",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}});
-  const cursors=await rpc("mc_market_data_claim_cursors",{p_limit:4});
+  const derivativeHistoryDue=await rpc("mc_market_data_derivative_history_due",{});
+  await mapLimit(["BTCUSDT","ETHUSDT","SOLUSDT"],3,async s=>{try{await binanceFutures(s,Boolean(derivativeHistoryDue));}catch(e){errors.push({provider:"Binance USD-M Futures",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}});
+  const cursors=await rpc("mc_market_data_claim_cursors",{p_limit:1});
   const backfillResults=[];
   for(const c of cursors||[]){try{backfillResults.push(await binanceCandlePage(c));}catch(e){const error=String((e as any)?.message||e).slice(0,220);errors.push({provider:c.provider,instrument:c.instrument_key,error});await rpc("mc_market_data_advance_cursor",{p_provider:c.provider,p_instrument_key:c.instrument_key,p_timeframe:c.timeframe,p_next_start_ms:c.next_start_ms,p_error:error});}}
-  await mapLimit(["GC=F","SI=F","HG=F","^GSPC","^DJI","^IXIC"],3,async symbol=>{try{await yahooHistory(symbol);}catch(e){errors.push({provider:"Yahoo Finance Chart",symbol,error:String((e as any)?.message||e).slice(0,220)});}});
+  const yahooDue=await rpc("mc_market_data_yahoo_due",{});
+  if(yahooDue)await mapLimit(["GC=F","SI=F","HG=F","^GSPC","^DJI","^IXIC"],3,async symbol=>{try{await yahooHistory(symbol);}catch(e){errors.push({provider:"Yahoo Finance Chart",symbol,error:String((e as any)?.message||e).slice(0,220)});}});
   try{await dexScreenerAndAuthorities();}catch(e){errors.push({provider:"DEX and token metadata",error:String((e as any)?.message||e).slice(0,220)});}
   let liquidationStream={window_ms:0,observations:0};
   try{liquidationStream=await captureLiquidations(8000);}catch(e){errors.push({provider:"Binance USD-M liquidation stream",error:String((e as any)?.message||e).slice(0,220)});}
