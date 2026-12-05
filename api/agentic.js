@@ -142,7 +142,7 @@ async function researchSummary(res) {
       wallet_activity_top_tokens:walletActivityTopTokens,
       wallet_cluster_evidence:trench?.coordination?.top_candidates || [],
       wallet_cluster_edges:[], // wallet identities remain server-side; only aggregate edge counts are exposed
-      methodology:{event_study:"event-study-v1",horizons_hours:[24,72,168],minimum_sample_for_performance_metrics:30,price_path:"daily or less-frequent observed DEX snapshots; coarse path, not intraday execution data"}
+      methodology:{event_study:"event-study-v1",horizons_hours:[24,72,168],minimum_sample_for_performance_metrics:30,price_path:"GeckoTerminal observed hourly USD OHLCV for DEX pool outcomes; separate alert event-study snapshots are daily or slower and are not intraday execution prices"}
     });
   } catch(error) {
     return json(res,503,{status:"unavailable",note:"Could not read the research ledger.",detail:String(error?.message||error).slice(0,180)});
