@@ -155,6 +155,7 @@ Deno.serve(async req=>{
   const paperEntries={entered:[],skipped:[{reason:"execution_disabled_research_only",detail:"No paper or live orders are created by the research ingestion pipeline."}]};
   const paper=await rpc("trench_paper_state",{});
   const pipeline=await rpc("trench_pipeline_state",{});
-  return json({ok:true,ingestion:ingest,program_events:eventIngest,paper,paperEntries,graduation,pipeline,accepted_trades:trades.length,authoritative_events:programEvents.length,sol_normalized_trades:trades.filter(t=>t.amount_sol!=null).length,risk_checks:riskChecks,risk_budget:riskBudget,risk_error:riskError});
+  const historicalOutcomes=await rpc("trench_refresh_historical_outcomes",{p_limit:50000});
+  return json({ok:true,ingestion:ingest,program_events:eventIngest,paper,paperEntries,graduation,pipeline,historical_outcomes:historicalOutcomes,accepted_trades:trades.length,authoritative_events:programEvents.length,sol_normalized_trades:trades.filter(t=>t.amount_sol!=null).length,risk_checks:riskChecks,risk_budget:riskBudget,risk_error:riskError});
  }catch(e){return json({ok:false,error:String(e?.message||e).slice(0,900)},500);}
 });
