@@ -214,37 +214,6 @@ function rawTransaction(signature: string, tx: any) {
   };
 }
 
-async function syncHistoricalCandles() {
-  const targetStart = Math.floor(Date.now() / 1000) - 30 * 86400;
-  const queue = await db("trench_worker_get_market_history_queue", { p_limit: 5 });
-  const results: any[] = [];
-  for (const pool of (Array.isArray(queue) ? queue : [])) {
-    const params = new URLSearchParams({ aggregate: "1", limit: "1000", currency: "usd", token: String(pool.token_mint) });
-    if (pool.next_before_timestamp && Number(pool.next_before_timestamp) > targetStart) params.set("before_timestamp", String(pool.next_before_timestamp));
-    const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(pool.pool_address)}/ohlcv/hour?${params.toString()}`;
-    try {
-      const r = await fetch(url, { headers: { accept: "application/json;version=20230302" }, signal: AbortSignal.timeout(12000) });
-      if (!r.ok) {
-        const error = `geckoterminal_http_${r.status}`;
-        await db("trench_worker_save_market_history", { p_pool_address: pool.pool_address, p_token_mint: pool.token_mint, p_dex_id: pool.dex_id, p_candles: [], p_oldest_timestamp: null, p_target_start_timestamp: targetStart, p_error: error });
-        results.push({ pool: pool.pool_address, ok: false, error });
-        continue;
-      }
-      const payload = await r.json();
-      const candles = payload?.data?.attributes?.ohlcv_list || [];
-      const timestamps = candles.map((c: any[]) => Number(c?.[0])).filter((n: number) => Number.isFinite(n) && n > 0);
-      const oldest = timestamps.length ? Math.min(...timestamps) : null;
-      const saved = await db("trench_worker_save_market_history", { p_pool_address: pool.pool_address, p_token_mint: pool.token_mint, p_dex_id: pool.dex_id, p_candles: candles, p_oldest_timestamp: oldest, p_target_start_timestamp: targetStart, p_error: null });
-      results.push({ pool: pool.pool_address, ok: true, received: candles.length, saved: saved?.saved ?? null, completed: saved?.completed ?? false });
-    } catch (e) {
-      const error = String((e as any)?.message || e).slice(0, 250);
-      try { await db("trench_worker_save_market_history", { p_pool_address: pool.pool_address, p_token_mint: pool.token_mint, p_dex_id: pool.dex_id, p_candles: [], p_oldest_timestamp: null, p_target_start_timestamp: targetStart, p_error: error }); } catch {}
-      results.push({ pool: pool.pool_address, ok: false, error });
-    }
-  }
-  return { ok: true, attempted: results.length, saved: results.filter(x => x.ok).reduce((n, x) => n + Number(x.saved || 0), 0), results };
-}
-
 async function runWorker() {
   rpcCalls = 0;
   const secrets = await db("trench_worker_get_secrets", {});
@@ -349,11 +318,8 @@ async function runWorker() {
   const record = await db("trench_pipeline_record_scan", {
     p_status: "success", p_estimated_rpc_calls: rpcCalls, p_error: null, p_retry_after_seconds: null
   });
-  let historicalMarketData: any = { ok: false, error: "not_run" };
-  try { historicalMarketData = await syncHistoricalCandles(); }
-  catch (e) { historicalMarketData = { ok: false, error: String((e as any)?.message || e).slice(0, 250) }; }
   return {
-    ok: true, worker: "trench-headless-worker-v2-idl", rpc_calls: rpcCalls, authoritative_events: allProgramEvents.length, historical_market_data: historicalMarketData,
+    ok: true, worker: "trench-headless-worker-v2-idl", rpc_calls: rpcCalls, authoritative_events: allProgramEvents.length,
     signatures_processed: Object.values(processed).reduce((n, a) => n + a.length, 0),
     transactions_hydrated: tradeTxs.length, decoded_trades: uniqueTrades.length,
     transfers_decoded: allTransfers.length, funding_wallet_traced: fundingWallet,
