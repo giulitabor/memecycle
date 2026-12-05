@@ -41,7 +41,8 @@ async function solana(method:string,params:any[]) {
   const r=await fetch(SOLANA_RPC_URL,{method:"POST",headers:{"content-type":"application/json"},body:json({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(12000)});
   const j=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message||`solana_rpc_${r.status}`);return j.result;
 }
-const observations:any[]=[],candles:any[]=[],orderbooks:any[]=[],pools:any[]=[],authorities:any[]=[];
+const observations:any[]=[],candles:any[]=[],orderbooks:any[]=[],pools:any[]=[],authorities:any[]=[],trades:any[]=[];
+const tradeCursors=new Map<string,any>();
 const errors:any[]=[];
 async function addObservation(x:any) {
   observations.push({...x,payload_sha256:await sha(x.raw)});
@@ -101,7 +102,7 @@ async function yahooHistory(symbol:string) {
   for(let i=0;i<ts.length;i++){
     const o=num(q.open?.[i]),h=num(q.high?.[i]),l=num(q.low?.[i]),c=num(q.close?.[i]),v=num(q.volume?.[i]);
     if([o,h,l,c,v].some(x=>x===null))continue;
-    candles.push({provider:"Yahoo Finance Chart",source_url:url,instrument_key:key,venue:"Yahoo Finance",market_type:"commodity_or_index",timeframe:"1d",open_at:iso(ts[i]*1000),close_at:iso((ts[i]+86400)*1000),open:o,high:h,low:l,close:c,volume:v,quote_volume:null,trade_count:null,delay_status:"delayed_or_unknown",raw:{symbol,meta:result.meta,candle:{timestamp:ts[i],open:o,high:h,low:l,close:c,volume:v}}});
+    candles.push({provider:"Yahoo Finance Chart",source_url:url,instrument_key:key,venue:"Yahoo Finance",market_type:"commodity_or_index",timeframe:"1d",open_at:iso(ts[i]*1000),close_at:iso((ts[i]+86400)*1000),open:o,high:h,low:l,close:c,volume:v,quote_volume:null,trade_count:null,delay_status:"delayed_or_unknown",raw:{symbol,provider_timestamp:ts[i],open:o,high:h,low:l,close:c,volume:v}});
   }
   const meta=result.meta||{},regularTime=num(meta.regularMarketTime);
   const last=num(meta.regularMarketPrice);
@@ -174,6 +175,6 @@ Deno.serve(async(req:Request)=>{
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
       synthetic_data:false,interpolation:false,backfill:backfillResults,errors:errors.slice(0,50)}}
   });
-  return response({ok:true,status,counts:result,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
+  const tradesWritten=await rpc("mc_market_data_ingest_trades",{p_trades:trades});\n  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Solana Mainnet RPC"]});
  }catch(e){return response({ok:false,error:String((e as any)?.message||e).slice(0,800)},500);}
 });
