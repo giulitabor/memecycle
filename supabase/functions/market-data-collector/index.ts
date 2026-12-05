@@ -55,19 +55,26 @@ async function addPool(x:any) {
 }
 async function binanceSpot(symbol:string) {
   const key=`binance:spot:${symbol}`;
-  const [book,ticker,depth]=await Promise.all([
+  const cursor=tradeCursors.get(symbol);
+  const aggUrl=`${BINANCE_SPOT}/api/v3/aggTrades?symbol=${symbol}&limit=1000${cursor?.bootstrapped&&cursor?.next_from_id!=null?`&fromId=${cursor.next_from_id}`:""}`;
+  const [book,ticker,depth,aggTrades]=await Promise.all([
     get(`${BINANCE_SPOT}/api/v3/ticker/bookTicker?symbol=${symbol}`),
     get(`${BINANCE_SPOT}/api/v3/ticker/24hr?symbol=${symbol}`),
-    get(`${BINANCE_SPOT}/api/v3/depth?symbol=${symbol}&limit=20`)
+    get(`${BINANCE_SPOT}/api/v3/depth?symbol=${symbol}&limit=20`),
+    get(aggUrl)
   ]);
-  const received=now();
   const bid=num(book.bidPrice),ask=num(book.askPrice);
-  await addObservation({provider:"Binance Spot Market Data",provider_endpoint:"/api/v3/ticker/bookTicker",source_url:`${BINANCE_SPOT}/api/v3/ticker/bookTicker?symbol=${symbol}`,instrument_key:key,market_type:"spot",observation_type:"quote",event_at:null,provider_event_at:null,delay_status:"unknown",observed_lag_ms:null,bid,ask,last_price:null,price:null,raw:{book,ticker},});
-  await addObservation({provider:"Binance Spot Market Data",provider_endpoint:"/api/v3/ticker/24hr",source_url:`${BINANCE_SPOT}/api/v3/ticker/24hr?symbol=${symbol}`,instrument_key:key,market_type:"spot",observation_type:"ticker",event_at:null,provider_event_at:null,delay_status:"unknown",observed_lag_ms:null,bid:null,ask:null,last_price:num(ticker.lastPrice),price:num(ticker.lastPrice),volume_24h:num(ticker.volume),raw:ticker});
+  await addObservation({provider:"Binance Spot Market Data",provider_endpoint:"/api/v3/ticker/bookTicker",source_url:`${BINANCE_SPOT}/api/v3/ticker/bookTicker?symbol=${symbol}`,instrument_key:key,market_type:"spot",observation_type:"quote",event_at:null,provider_event_at:null,delay_status:"unknown",observed_lag_ms:null,bid,ask,last_price:null,price:null,raw:{book,ticker}});
+  await addObservation({provider:"Binance Spot Market Data",provider_endpoint:"/api/v3/ticker/24hr",source_url:`${BINANCE_SPOT}/api/v3/ticker/24hr?symbol=${symbol}`,instrument_key:key,market_type:"spot",observation_type:"ticker",event_at:null,provider_event_at:null,delay_status:"unknown",observed_lag_ms:null,last_price:num(ticker.lastPrice),price:num(ticker.lastPrice),volume_24h:num(ticker.volume),raw:ticker});
   const bids=depth.bids||[],asks=depth.asks||[];
-  const bidDepth=bids.reduce((s:any,l:any[])=>s+Number(l[0])*Number(l[1]),0);
-  const askDepth=asks.reduce((s:any,l:any[])=>s+Number(l[0])*Number(l[1]),0);
-  await addOrderbook({provider:"Binance Spot Market Data",source_url:`${BINANCE_SPOT}/api/v3/depth?symbol=${symbol}&limit=20`,instrument_key:key,market_type:"spot",observed_at:null,update_id:String(depth.lastUpdateId),bids,asks,best_bid:bid,best_ask:ask,bid_depth_quote:bidDepth,ask_depth_quote:askDepth,delay_status:"unknown",raw:depth});
+  await addOrderbook({provider:"Binance Spot Market Data",source_url:`${BINANCE_SPOT}/api/v3/depth?symbol=${symbol}&limit=20`,instrument_key:key,market_type:"spot",observed_at:null,update_id:String(depth.lastUpdateId),bids,asks,best_bid:bid,best_ask:ask,bid_depth_quote:bids.reduce((v:any,l:any[])=>v+Number(l[0])*Number(l[1]),0),ask_depth_quote:asks.reduce((v:any,l:any[])=>v+Number(l[0])*Number(l[1]),0),delay_status:"unknown",raw:depth});
+  for(const t of aggTrades||[]){
+    const price=num(t.p),qty=num(t.q),id=String(t.a);
+    const raw={...t,symbol,source:"Binance Spot aggregate trades"};
+    await addTrade({provider:"Binance Spot Market Data",chain:null,venue:"Binance Spot",instrument_key:key,trade_id:id,signature:null,event_index:null,pool_address:null,base_mint:null,quote_mint:null,side:t.m?"sell":"buy",event_at:iso(t.T),slot:null,price,base_quantity:qty,quote_quantity:price!==null&&qty!==null?price*qty:null,quote_asset:symbol.endsWith("USDT")?"USDT":null,buyer_is_maker:Boolean(t.m),source_url:aggUrl,raw});
+  }
+  const nextId=aggTrades?.length?Number(aggTrades[aggTrades.length-1].a)+1:cursor?.next_from_id??null;
+  await rpc("mc_market_data_advance_trade_cursor",{p_instrument_key:key,p_next_from_id:nextId,p_bootstrapped:true,p_error:null});
 }
 async function binanceFutures(symbol:string) {
   const key=`binance:um:${symbol}`;
@@ -147,11 +154,14 @@ async function dexScreenerAndAuthorities() {
     }catch(e){errors.push({provider:"Solana RPC getAccountInfo",mint,error:String((e as any)?.message||e).slice(0,200)});}
   });
   for(const t of recent||[]){
+    const rawTrade={source:"decoded_trades",signature:t.signature,event_index:t.event_index,slot:t.slot,block_time:t.block_time,side:t.side,token_amount_raw:t.token_amount_raw,quote_amount_raw:t.quote_amount_raw};
+    const tokenQty=scaledDecimal(t.token_amount_raw,t.token_decimals);
+    const quoteQty=scaledDecimal(t.quote_amount_raw,t.quote_decimals);
+    await addTrade({provider:"Solana Mainnet RPC (Pump.fun/PumpSwap IDL events)",chain:"solana",venue:t.venue,instrument_key:`solana:token:${t.token_mint}`,trade_id:`${t.signature}:${t.event_index??0}`,signature:t.signature,event_index:t.event_index,pool_address:t.pool,base_mint:t.token_mint,quote_mint:t.quote_mint,side:["buy","sell"].includes(t.side)?t.side:"unknown",event_at:t.block_time,slot:t.slot,price:num(t.price_sol),base_quantity:tokenQty,quote_quantity:quoteQty,quote_asset:t.quote_mint,buyer_is_maker:null,source_url:"Solana RPC getTransaction; Pump.fun/PumpSwap official IDL events",raw:rawTrade});
     if(!t.pool||t.virtual_token_reserves==null||t.virtual_quote_reserves==null)continue;
     const raw={source:"decoded_trades",signature:t.signature,virtual_token_reserves:t.virtual_token_reserves,virtual_quote_reserves:t.virtual_quote_reserves};
-    await addPool({provider:"Solana Mainnet RPC (decoded program event)",source_url:"Solana RPC getTransaction; Pump.fun/PumpSwap official IDL event",chain:"solana",venue:t.venue,pool_address:t.pool,base_mint:t.token_mint,quote_mint:t.quote_mint,observed_at:t.block_time,price_usd:null,liquidity_usd:null,base_reserve:Number(t.virtual_token_reserves)/Math.pow(10,Number(t.token_decimals||0)),quote_reserve:Number(t.virtual_quote_reserves)/Math.pow(10,Number(t.quote_decimals||9)),volume_24h_usd:null,buys_24h:null,sells_24h:null,reserve_source:"onchain_virtual_reserves_from_decoded_event",raw});
+    await addPool({provider:"Solana Mainnet RPC (decoded program event)",source_url:"Solana RPC getTransaction; Pump.fun/PumpSwap official IDL event",chain:"solana",venue:t.venue,pool_address:t.pool,base_mint:t.token_mint,quote_mint:t.quote_mint,observed_at:t.block_time,price_usd:null,liquidity_usd:null,base_reserve:scaledDecimal(t.virtual_token_reserves,t.token_decimals),quote_reserve:scaledDecimal(t.virtual_quote_reserves,t.quote_decimals),volume_24h_usd:null,buys_24h:null,sells_24h:null,reserve_source:"onchain_virtual_reserves_from_decoded_event",raw});
   }
-}
 async function captureLiquidations(windowMs=8000) {
   const url="wss://fstream.binance.com/market/ws/!forceOrder@arr";
   const started=Date.now();
@@ -184,6 +194,8 @@ Deno.serve(async(req:Request)=>{
  try{
   const secret=await rpc("trench_worker_get_secrets",{});
   if(!secret?.ingest_secret||req.headers.get("x-trench-worker-secret")!==secret.ingest_secret)return response({ok:false,error:"unauthorized"},401);
+  const claimedTradeCursors=await rpc("mc_market_data_claim_trade_cursors",{p_limit:5});
+  for(const c of claimedTradeCursors||[])tradeCursors.set(c.exchange_symbol,c);
   const symbols=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT"];
   await mapLimit(symbols,3,async s=>{try{await binanceSpot(s);}catch(e){errors.push({provider:"Binance Spot",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}});
   await mapLimit(["BTCUSDT","ETHUSDT","SOLUSDT"],3,async s=>{try{await binanceFutures(s);}catch(e){errors.push({provider:"Binance USD-M Futures",symbol:s,error:String((e as any)?.message||e).slice(0,220)});}});
