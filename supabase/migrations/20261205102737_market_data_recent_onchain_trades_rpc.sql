@@ -1,0 +1,5 @@
+create or replace function public.mc_market_data_recent_trades(p_limit integer default 150) returns jsonb language sql security definer set search_path=trench_intelligence,public,pg_temp as $$
+ select coalesce(jsonb_agg(to_jsonb(x) order by x.block_time desc),'[]'::jsonb) from (select signature,event_index,program_id,venue,token_mint,quote_mint,side,trader,pool,token_amount_raw,quote_amount_raw,token_decimals,quote_decimals,amount_sol,price_sol,virtual_token_reserves,virtual_quote_reserves,slot,block_time from trench_intelligence.decoded_trades where token_mint is not null order by block_time desc limit greatest(1,least(coalesce(p_limit,150),500))) x;
+$$;
+revoke all on function public.mc_market_data_recent_trades(integer) from public,anon,authenticated;
+grant execute on function public.mc_market_data_recent_trades(integer) to service_role;
