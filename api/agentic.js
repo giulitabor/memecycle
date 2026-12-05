@@ -36,6 +36,12 @@ async function researchSummary(res) {
     });
     if(!trenchResponse.ok) throw new Error("Trench aggregate RPC HTTP "+trenchResponse.status);
     const trench = await trenchResponse.json();
+    const historicalResponse = await fetch(base.origin+"/rest/v1/rpc/mc_agentic_historical_outcome_summary",{
+      method:"POST",headers:{...headers,"content-type":"application/json","Content-Profile":"public","Accept-Profile":"public"},
+      body:"{}",signal:AbortSignal.timeout(12000)
+    });
+    if(!historicalResponse.ok) throw new Error("Historical outcome aggregate RPC HTTP "+historicalResponse.status);
+    const historicalOutcomes = await historicalResponse.json();
     const eventTypes = {};
     for (const row of signals.rows) eventTypes[row.event_type] = (eventTypes[row.event_type] || 0) + 1;
     const tokens = new Set(snapshots.rows.filter(x=>x.chain&&x.mint).map(x=>x.chain+"|"+x.mint));
@@ -96,7 +102,12 @@ async function researchSummary(res) {
         trench_risk_assessments:Number(trench?.risk?.assessments || 0),
         trench_strategy_decisions:Number(trench?.strategy?.decisions || 0),
         trench_strategy_signals:Number(trench?.paper?.signals || 0),
-        trench_paper_positions:Number(trench?.paper?.open_positions || 0)
+        trench_paper_positions:Number(trench?.paper?.open_positions || 0),
+        historical_candle_samples:Number(historicalOutcomes?.hourly_candle_path?.samples || 0),
+        historical_candle_tokens:Number(historicalOutcomes?.hourly_candle_path?.tokens || 0),
+        historical_pool_total:Number(historicalOutcomes?.pool_backfill?.total || 0),
+        historical_pool_completed:Number(historicalOutcomes?.pool_backfill?.completed || 0),
+        historical_candles:Number(historicalOutcomes?.pool_backfill?.candles_saved || 0)
       },
       event_types:eventTypes,
       last_signal_at:lastSignal,
@@ -104,6 +115,7 @@ async function researchSummary(res) {
       wallet_activity_latest_at:walletEvents.rows[0]?.occurred_at || null,
       onchain_latest_trade_at:lastOnchainTrade,
       trench,
+      historical_outcomes:historicalOutcomes,
       onchain_ingestion_runs:[{run_type:"trench_headless",status:Number(trench?.runs?.non_success_24h||0)>0?"partial":"succeeded",finished_at:trench?.runs?.latest_finished_at||null,error_count:Number(trench?.runs?.non_success_24h||0)}],
       onchain_program_cursors:trench?.ingestion?.programs || [],
       ingestion_sources:walletSourceStatus,
