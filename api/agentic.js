@@ -172,4 +172,29 @@ function decision(req,res){
  const evidence_coverage=Math.max(0,Math.min(1,(recentProviders.length/Math.max(3,providers.length))*(marketKnown?1:0)*(fresh?1:0)));
  return json(res,200,{decision:'ABSTAIN',action:'NO ORDER · RESEARCH ONLY',evidence_coverage,reasons,guardrails,hard_stop_count:guardrails.filter(g=>!g.passed).length,method:'provider-provenance-guardrail-v2',executable:false});
 }
-export default async function handler(req,res){if(req.method==='GET'&&req.query?.view==='research')return researchSummary(res);if(req.method==='GET')return feeds(res);if(req.method==='POST')return decision(req,res);return json(res,405,{error:'Method not allowed'});}
+
+const CRYPTOCOM_BASE="https://api.crypto.com/exchange/v1/public";
+const CRYPTOCOM_ACTIONS=new Set(["instruments","tickers","book","trades","candlestick"]);
+const CRYPTOCOM_TIMEFRAMES=new Set(["1m","5m","15m","30m","1h","2h","4h","12h","1D","7D","14D","1M"]);
+async function cryptoComMarket(req,res){
+ if(req.method!=="GET")return json(res,405,{error:"Method not allowed"});
+ const action=String(req.query?.action||"tickers");
+ if(!CRYPTOCOM_ACTIONS.has(action))return json(res,400,{error:"Unsupported Crypto.com market-data action."});
+ const p=new URLSearchParams(),symbolOk=v=>typeof v==="string"&&/^[A-Z0-9_:.\-]{2,40}$/.test(v);
+ if(["book","trades","candlestick"].includes(action)){
+  const s=String(req.query?.instrument_name||"");if(!symbolOk(s))return json(res,400,{error:"Valid instrument_name required."});p.set("instrument_name",s);
+ }
+ if(action==="book"){const d=String(req.query?.depth||"10");if(!["5","10","20","50"].includes(d))return json(res,400,{error:"Depth must be 5, 10, 20 or 50."});p.set("depth",d);}
+ if(action==="trades")p.set("count",String(Math.min(150,Math.max(1,Number(req.query?.count)||50))));
+ if(action==="candlestick"){const tf=String(req.query?.timeframe||"1h");if(!CRYPTOCOM_TIMEFRAMES.has(tf))return json(res,400,{error:"Unsupported timeframe."});p.set("timeframe",tf);p.set("count",String(Math.min(500,Math.max(1,Number(req.query?.count)||200))));}
+ if(action==="tickers"&&req.query?.instrument_name){const a=String(req.query.instrument_name).split(",").slice(0,100);if(!a.every(symbolOk))return json(res,400,{error:"Invalid instrument list."});p.set("instrument_name",a.join(","));}
+ const url=CRYPTOCOM_BASE+"/get-"+action+(p.size?"?"+p.toString():"");
+ try{
+  const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(12000)}),body=await response.json();
+  if(!response.ok||String(body?.code)!=="0")return json(res,response.status===429?429:502,{error:body?.message||"Crypto.com market-data request failed.",provider_code:body?.code??null});
+  res.setHeader("Cache-Control",action==="instruments"?"s-maxage=900, stale-while-revalidate=1800":"s-maxage=3, stale-while-revalidate=5");
+  return json(res,200,{provider:"Crypto.com Exchange",endpoint:"public/get-"+action,source_url:url,retrieved_at:new Date().toISOString(),delay_status:"exchange_timestamped",data:body?.result?.data??body?.result??[]});
+ }catch(e){return json(res,503,{error:"Crypto.com market data unavailable.",detail:String(e?.message||e).slice(0,180)});}
+}
+
+export default async function handler(req,res){if(req.method==='GET'&&req.query?.market==='crypto-com')return cryptoComMarket(req,res);if(req.method==='GET'&&req.query?.view==='research')return researchSummary(res);if(req.method==='GET')return feeds(res);if(req.method==='POST')return decision(req,res);return json(res,405,{error:'Method not allowed'});}
