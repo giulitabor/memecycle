@@ -8,7 +8,7 @@ create table if not exists market_data.trades (
 create index if not exists market_trades_instrument_time_idx on market_data.trades(instrument_key,event_at desc);
 alter table market_data.trades enable row level security;
 create or replace function public.mc_crypto_com_ingest_details(p_candles jsonb default '[]'::jsonb,p_orderbooks jsonb default '[]'::jsonb,p_trades jsonb default '[]'::jsonb,p_run jsonb default '{}'::jsonb)
-returns jsonb language plpgsql security definer set search_path=market_data,public,pg_temp as $$
+returns jsonb language plpgsql set search_path='' as $
 declare nc int:=0;nb int:=0;nt int:=0;
 begin
  insert into market_data.candles(provider,source_url,instrument_key,venue,market_type,timeframe,open_at,close_at,open,high,low,close,volume,quote_volume,trade_count,delay_status,raw)
@@ -33,3 +33,8 @@ begin
 end $$;
 revoke all on function public.mc_crypto_com_ingest_details(jsonb,jsonb,jsonb,jsonb) from public,anon,authenticated;
 grant execute on function public.mc_crypto_com_ingest_details(jsonb,jsonb,jsonb,jsonb) to service_role;
+
+grant usage on schema market_data to service_role;
+grant insert,update on market_data.candles to service_role;
+grant insert on market_data.orderbooks,market_data.trades,market_data.provider_runs to service_role;
+grant usage,select on all sequences in schema market_data to service_role;
