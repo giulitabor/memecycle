@@ -32,10 +32,6 @@
     {
       "path": "/api/cron/forecast-resolve",
       "schedule": "0 16 * * *"
-    },
-    {
-      "path": "/api/cron/crypto-com-sync",
-      "schedule": "*/15 * * * *"
     }
   ]
 }
