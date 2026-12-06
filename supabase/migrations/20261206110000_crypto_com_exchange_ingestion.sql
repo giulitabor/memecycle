@@ -9,7 +9,7 @@ begin
   where x.instrument_key is not null and x.exchange_symbol is not null
   on conflict(instrument_key) do update set asset_class=excluded.asset_class,base_asset=excluded.base_asset,quote_asset=excluded.quote_asset,canonical_name=excluded.canonical_name,exchange=excluded.exchange,exchange_symbol=excluded.exchange_symbol,contract_type=excluded.contract_type,metadata=excluded.metadata,updated_at=now();
   get diagnostics n = row_count; return n;
-end $$;
+end $func$;
 revoke all on function public.mc_crypto_com_upsert_instruments(jsonb) from public,anon,authenticated;
 grant execute on function public.mc_crypto_com_upsert_instruments(jsonb) to service_role;
 
