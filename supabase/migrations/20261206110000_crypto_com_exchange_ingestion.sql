@@ -1,6 +1,6 @@
 -- Crypto.com Exchange spot + derivatives provenance ingestion.
 create or replace function public.mc_crypto_com_upsert_instruments(p_instruments jsonb default '[]'::jsonb)
-returns integer language plpgsql security definer set search_path=market_data,public,pg_temp as $$
+returns integer language plpgsql set search_path='' as $
 declare n integer := 0;
 begin
   insert into market_data.instruments(instrument_key,asset_class,base_asset,quote_asset,canonical_name,exchange,exchange_symbol,contract_type,metadata,updated_at)
@@ -12,3 +12,6 @@ begin
 end $$;
 revoke all on function public.mc_crypto_com_upsert_instruments(jsonb) from public,anon,authenticated;
 grant execute on function public.mc_crypto_com_upsert_instruments(jsonb) to service_role;
+
+grant usage on schema market_data to service_role;
+grant insert,update on market_data.instruments to service_role;
