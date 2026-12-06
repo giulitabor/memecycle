@@ -51,6 +51,8 @@ jobs:
         run: deno check --node-modules-dir=auto --import-map=supabase/functions/memecycle-worker/deno.json supabase/functions/memecycle-worker/index.ts
       - name: Check monitor function
         run: deno check --node-modules-dir=auto supabase/functions/memecycle-monitor/index.ts
+      - name: Check multi-provider market data collector
+        run: deno check --node-modules-dir=auto supabase/functions/market-data-collector/index.ts
       - name: Check revival function
         run: deno check --node-modules-dir=auto supabase/functions/memecycle-revival/index.ts
       - name: Check wallet recovery function

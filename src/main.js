@@ -18,6 +18,10 @@ if (route === '/agentic') {
   import('./intelligence.js').then(({ initIntelligence }) => initIntelligence()).catch(error => {
     document.querySelector('#app').innerHTML = `<main style="padding:3rem;color:#f5f5f5;background:#080b0a;min-height:100vh"><h1>Intelligence dashboard unavailable</h1><p>${String(error?.message || error)}</p><a href="/">Return home</a></main>`;
   });
+} else if (route === '/exchange') {
+  import('./exchange.js').then(({ initExchange }) => initExchange()).catch(error => {
+    document.querySelector('#app').innerHTML = `<main style="padding:3rem;color:#f5f5f5;background:#080b0a;min-height:100vh"><h1>Exchange terminal unavailable</h1><p>${String(error?.message || error)}</p><a href="/">Return home</a></main>`;
+  });
 } else if (route === '/admin') {
   initAdminConsole(db);
 } else {
@@ -30,7 +34,7 @@ document.querySelector('#app').innerHTML = `
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
   <header class="nav wrap">
     <a class="brand" href="#"><span class="brand-mark">M</span><span>MEME<span class="green">CYCLE</span><small>THE DIGITAL AFTERLIFE</small></span></a>
-    <nav><a href="#graveyard">Graveyard</a><a href="/intelligence">Intelligence</a><a href="/agentic">Agentic Terminal</a><a href="#reclamation">Reclamation</a><a href="#wallet-recovery">Wallet recovery</a><a href="#marketplace">Data marketplace</a></nav>
+    <nav><a href="#graveyard">Graveyard</a><a href="/intelligence">Intelligence</a><a href="/agentic">Agentic Terminal</a><a href="/exchange">Exchange Markets</a><a href="#reclamation">Reclamation</a><a href="#wallet-recovery">Wallet recovery</a><a href="#marketplace">Data marketplace</a></nav>
     <a class="nav-cta" href="#graveyard">Explore archive <span>↗</span></a>
   </header>
 
