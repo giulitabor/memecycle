@@ -42,6 +42,6 @@ export default async function handler(req,res){
     else detailErrors.push({instrument:i.exchange_symbol,endpoint:"trades",error:String(tradeJob.reason?.message||tradeJob.reason).slice(0,160)});
   }));
   const detailIngest=await rpc("mc_crypto_com_ingest_details",{p_candles:candles,p_orderbooks:books,p_trades:trades,p_run:{started_at:started,status:detailErrors.length?"partial":"success",metadata:{instruments_sampled:selected.length,candles_attempted:candles.length,orderbooks_attempted:books.length,trades_attempted:trades.length,detail_errors:detailErrors.slice(0,12),synthetic_data:false}}});
-  return res.status(200).json({status:"success",provider:"Crypto.com Exchange",started_at:started,finished_at:new Date().toISOString(),instruments_upserted:upserted,provider_instruments:all.length,eligible_instruments:registry.length,tickers_received:tickers.length,observations_attempted:observations.length,ingest,synthetic_data:false,execution_enabled:false});
+  return res.status(200).json({status:"success",provider:"Crypto.com Exchange",started_at:started,finished_at:new Date().toISOString(),instruments_upserted:upserted,provider_instruments:all.length,eligible_instruments:registry.length,tickers_received:tickers.length,observations_attempted:observations.length,ingest,detailIngest,detail_errors:detailErrors,synthetic_data:false,execution_enabled:false});
  }catch(e){return res.status(502).json({status:"error",provider:"Crypto.com Exchange",error:String(e?.message||e).slice(0,300),synthetic_data:false,execution_enabled:false});}
 }
