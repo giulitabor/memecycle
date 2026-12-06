@@ -5,6 +5,7 @@ const BINANCE_SPOT = "https://data-api.binance.vision";
 const BINANCE_FUTURES = "https://fapi.binance.com";
 const YAHOO = "https://query1.finance.yahoo.com";
 const DEXSCREENER = "https://api.dexscreener.com";
+const CRYPTOCOM = "https://api.crypto.com/exchange/v1/public";
 const PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 const PUMPSWAP_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
 
@@ -265,6 +266,94 @@ async function pumpDataLargeTrades(){
   if(gapSeconds>0)error=`provider_retention_gap_seconds:${gapSeconds}`;
   return {feed:"PumpData",pages:pages+1,trades:received,next_since:since,kept_since:keptSince,retention_gap_seconds:gapSeconds,error};
 }
+
+async function cryptoComMarketData(){
+  const call=async(path)=>{
+    const body=await get(CRYPTOCOM+"/"+path);
+    if(String(body?.code)!=="0")throw new Error("crypto_com_"+path+"_code_"+String(body?.code||"unknown"));
+    return body?.result?.data??[];
+  };
+  const [all,tickers]=await Promise.all([call("get-instruments"),call("get-tickers")]);
+  const eligible=all.filter((x:any)=>{
+    const k=String(x.inst_type||"").toUpperCase();
+    const digital=!x.product_type||String(x.product_type).toUpperCase()==="DIGITAL_CURRENCIES";
+    return digital&&(["CCY_PAIR","SPOT","PERPETUAL_SWAP","FUTURE","FUTURES"].includes(k)||/PERP|FUTURE/.test(String(x.symbol||"")));
+  });
+  const tickerMap=new Map(tickers.map((x:any)=>[x.i,x]));
+  const registry=eligible.map((x:any)=>{
+    const kind=String(x.inst_type||"").toUpperCase();
+    const derivative=kind!=="CCY_PAIR"&&kind!=="SPOT";
+    const contract=derivative?(kind.includes("PERPETUAL")?"perpetual":"future"):"spot";
+    const base=String(x.base_ccy||"").toUpperCase(),quote=String(x.quote_ccy||"").toUpperCase(),symbol=String(x.symbol||"");
+    return {instrument_key:"cryptocom:"+contract+":"+symbol,asset_class:derivative?"crypto_derivative":"crypto",base_asset:base||null,quote_asset:quote||null,
+      canonical_name:x.display_name||[base,quote].filter(Boolean).join(" / "),exchange_symbol:symbol,contract_type:contract,
+      metadata:{provider:"Crypto.com Exchange",inst_type:x.inst_type,product_type:x.product_type||null,tradable:x.tradable===true,
+        price_tick_size:x.price_tick_size||null,qty_tick_size:x.qty_tick_size||null,quantity_decimals:x.quantity_decimals??null,
+        quote_decimals:x.quote_decimals??null,max_leverage:x.max_leverage||null,expiry_timestamp_ms:x.expiry_timestamp_ms||null,
+        underlying_symbol:x.underlying_symbol||null,raw_instrument:x}};
+  });
+  const upserted=await rpc("mc_crypto_com_upsert_instruments",{p_instruments:registry});
+  for(const i of registry){
+    const t:any=tickerMap.get(i.exchange_symbol);if(!t)continue;
+    const event=iso(t.t),raw={...t,contract_type:i.contract_type,provider:"Crypto.com Exchange"};
+    await addObservation({provider:"Crypto.com Exchange",provider_endpoint:"public/get-tickers",source_url:CRYPTOCOM+"/get-tickers",
+      instrument_key:i.instrument_key,market_type:i.contract_type,quote_asset:i.quote_asset,observation_type:"ticker",
+      event_at:event,provider_event_at:event,delay_status:"exchange_timestamped",observed_lag_ms:event?Math.max(0,Date.now()-Date.parse(event)):null,
+      bid:num(t.b),ask:num(t.k),last_price:num(t.a),price:num(t.a),volume_24h:num(t.v),raw});
+  }
+  const ranked=registry.map((i:any)=>({i,t:tickerMap.get(i.exchange_symbol)}))
+    .filter((x:any)=>x.t&&["spot","perpetual"].includes(x.i.contract_type))
+    .sort((a:any,b:any)=>(num(b.t.vv)||0)-(num(a.t.vv)||0));
+  const selected=[...ranked.filter((x:any)=>x.i.contract_type==="spot").slice(0,4),
+                  ...ranked.filter((x:any)=>x.i.contract_type==="perpetual").slice(0,4)];
+  const detailErrors:any[]=[];
+  await mapLimit(selected,3,async (entry:any)=>{
+    const i=entry.i,symbol=encodeURIComponent(i.exchange_symbol),kind=i.contract_type;
+    const jobs=await Promise.allSettled([
+      call("get-candlestick?instrument_name="+symbol+"&timeframe=1h&count=50"),
+      call("get-book?instrument_name="+symbol+"&depth=10"),
+      call("get-trades?instrument_name="+symbol+"&count=50")
+    ]);
+    const candleJob:any=jobs[0],bookJob:any=jobs[1],tradeJob:any=jobs[2];
+    if(candleJob.status==="fulfilled"){
+      for(const row of candleJob.value||[]){
+        candles.push({provider:"Crypto.com Exchange",source_url:CRYPTOCOM+"/get-candlestick?instrument_name="+symbol+"&timeframe=1h&count=50",
+          instrument_key:i.instrument_key,venue:"Crypto.com Exchange",market_type:kind,timeframe:"1h",open_at:iso(row.t),close_at:null,
+          open:num(row.o),high:num(row.h),low:num(row.l),close:num(row.c),volume:num(row.v),quote_volume:null,trade_count:null,
+          delay_status:"exchange_timestamped",raw:{...row,instrument_name:i.exchange_symbol}});
+      }
+    }else detailErrors.push({instrument:i.exchange_symbol,endpoint:"candlestick",error:String(candleJob.reason?.message||candleJob.reason).slice(0,180)});
+    if(bookJob.status==="fulfilled"){
+      const row=Array.isArray(bookJob.value)?bookJob.value[0]:bookJob.value;
+      if(row){
+        const bids=row.bids||[],asks=row.asks||[];
+        await addOrderbook({provider:"Crypto.com Exchange",source_url:CRYPTOCOM+"/get-book?instrument_name="+symbol+"&depth=10",
+          instrument_key:i.instrument_key,market_type:kind,observed_at:iso(row.t),update_id:row.u?String(row.u):null,bids,asks,
+          best_bid:bids.length?num(bids[0][0]):null,best_ask:asks.length?num(asks[0][0]):null,
+          bid_depth_quote:bids.reduce((sum:number,l:any[])=>sum+(num(l[0])||0)*(num(l[1])||0),0),
+          ask_depth_quote:asks.reduce((sum:number,l:any[])=>sum+(num(l[0])||0)*(num(l[1])||0),0),
+          delay_status:"exchange_timestamped",raw:{...row,instrument_name:i.exchange_symbol}});
+      }
+    }else detailErrors.push({instrument:i.exchange_symbol,endpoint:"book",error:String(bookJob.reason?.message||bookJob.reason).slice(0,180)});
+    if(tradeJob.status==="fulfilled"){
+      for(const t of tradeJob.value||[]){
+        const price=num(t.p),qty=num(t.q);if(price===null||qty===null||price<=0)continue;
+        const id=String(t.d||t.m||[t.t,t.p,t.q,t.s].join("-"));
+        const raw={...t,instrument_name:i.exchange_symbol,contract_type:kind};
+        await addTrade({provider:"Crypto.com Exchange",chain:null,venue:"Crypto.com "+kind,instrument_key:i.instrument_key,
+          trade_id:id,signature:null,event_index:null,pool_address:null,base_mint:null,quote_mint:null,
+          side:String(t.s||"unknown").toLowerCase(),event_at:iso(t.t),slot:null,price,base_quantity:qty,
+          quote_quantity:price*qty,quote_asset:i.quote_asset,buyer_is_maker:null,
+          source_url:CRYPTOCOM+"/get-trades?instrument_name="+symbol+"&count=50",raw});
+      }
+    }else detailErrors.push({instrument:i.exchange_symbol,endpoint:"trades",error:String(tradeJob.reason?.message||tradeJob.reason).slice(0,180)});
+  });
+  return {status:detailErrors.length?"partial":"success",provider_instruments:all.length,eligible_instruments:registry.length,
+    instruments_upserted:upserted,tickers_received:tickers.length,spot:registry.filter((x:any)=>x.contract_type==="spot").length,
+    perpetual:registry.filter((x:any)=>x.contract_type==="perpetual").length,selected_for_detail: selected.length,
+    detail_errors:detailErrors,synthetic_data:false};
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return response({ok:true});
  if(req.method!=="POST")return response({ok:false,error:"method_not_allowed"},405);
@@ -272,6 +361,8 @@ Deno.serve(async(req:Request)=>{
  try{
   const secret=await rpc("trench_worker_get_secrets",{});
   if(!secret?.ingest_secret||req.headers.get("x-trench-worker-secret")!==secret.ingest_secret)return response({ok:false,error:"unauthorized"},401);
+  let cryptoComStatus:any={status:"not_run"};
+  try{cryptoComStatus=await cryptoComMarketData();}catch(e){const error=String((e as any)?.message||e).slice(0,240);errors.push({provider:"Crypto.com Exchange",error});cryptoComStatus={status:"error",error};}
   const claimedTradeCursors=await rpc("mc_market_data_claim_trade_cursors",{p_limit:5});
   for(const c of claimedTradeCursors||[])tradeCursors.set(c.exchange_symbol,c);
   const symbols=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT"];
@@ -292,7 +383,7 @@ Deno.serve(async(req:Request)=>{
   const result=await rpc("mc_market_data_ingest",{
     p_observations:observations,p_candles:candles,p_orderbooks:orderbooks,p_pool_snapshots:pools,p_token_authorities:authorities,
     p_run:{provider:"multi-provider-real-market-data",started_at:started,status,error:errors.length?errors.slice(0,30):null,
-      metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","Jupiter Swap API v2","PumpData Large Trade Feed (minimum USD 1,000)","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
+      metadata:{sources:["Binance Spot Market Data","Binance USD-M Futures","Crypto.com Exchange","Yahoo Finance Chart","DexScreener","Jupiter Swap API v2","PumpData Large Trade Feed (minimum USD 1,000)","GeckoTerminal (separate pool OHLCV worker)","Solana Mainnet RPC"],
       delay_policy:"Binance REST exchange timestamps are preserved; quote/depth delay is unknown. Yahoo Finance and DexScreener are delayed_or_unknown. No real-time claim unless provider explicitly makes one.",
       synthetic_data:false,interpolation:false,backfill:backfillResults,liquidation_stream:liquidationStream,pumpdata_large_trades:pumpdataLargeTradeStatus,jupiter_quotes:jupiterQuoteStatus,errors:errors.slice(0,50)}}
   });
@@ -311,6 +402,6 @@ Deno.serve(async(req:Request)=>{
   if(pumpdataLargeTradeStatus?.next_since!==undefined){
     await rpc("mc_pumpdata_update_cursor",{p_feed:"large_trades",p_next_since:pumpdataLargeTradeStatus.next_since,p_kept_since:pumpdataLargeTradeStatus.kept_since,p_error:pumpdataLargeTradeStatus.error||null});
   }
-  return response({ok:true,status,counts:result,trades_written:tradesWritten,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Yahoo Finance Chart","DexScreener","PumpData Large Trade Feed","Solana Mainnet RPC"]});
+  return response({ok:true,status,counts:result,trades_written:tradesWritten,crypto_com:cryptoComStatus,backfill:backfillResults,errors:errors.slice(0,20),providers:["Binance Spot","Binance USD-M Futures","Crypto.com Exchange","Yahoo Finance Chart","DexScreener","PumpData Large Trade Feed","Solana Mainnet RPC"]});
  }catch(e){return response({ok:false,error:String((e as any)?.message||e).slice(0,800)},500);}
 });
