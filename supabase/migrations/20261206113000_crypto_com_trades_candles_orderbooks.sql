@@ -30,7 +30,7 @@ begin
  insert into market_data.provider_runs(provider,started_at,finished_at,status,candles_written,orderbooks_written,error,metadata)
  values('Crypto.com Exchange',coalesce((p_run->>'started_at')::timestamptz,now()),now(),coalesce(p_run->>'status','success'),nc,nb,null,coalesce(p_run->'metadata','{}'::jsonb));
  return jsonb_build_object('candles',nc,'orderbooks',nb,'trades',nt);
-end $$;
+end $func$;
 revoke all on function public.mc_crypto_com_ingest_details(jsonb,jsonb,jsonb,jsonb) from public,anon,authenticated;
 grant execute on function public.mc_crypto_com_ingest_details(jsonb,jsonb,jsonb,jsonb) to service_role;
 
