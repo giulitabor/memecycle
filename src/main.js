@@ -18,6 +18,10 @@ if (route === '/agentic') {
   import('./intelligence.js').then(({ initIntelligence }) => initIntelligence()).catch(error => {
     document.querySelector('#app').innerHTML = `<main style="padding:3rem;color:#f5f5f5;background:#080b0a;min-height:100vh"><h1>Intelligence dashboard unavailable</h1><p>${String(error?.message || error)}</p><a href="/">Return home</a></main>`;
   });
+} else if (route === '/exchange') {
+  import('./exchange.js').then(({ initExchange }) => initExchange()).catch(error => {
+    document.querySelector('#app').innerHTML = `<main style="padding:3rem;color:#f5f5f5;background:#080b0a;min-height:100vh"><h1>Exchange terminal unavailable</h1><p>${String(error?.message || error)}</p><a href="/">Return home</a></main>`;
+  });
 } else if (route === '/admin') {
   initAdminConsole(db);
 } else {
