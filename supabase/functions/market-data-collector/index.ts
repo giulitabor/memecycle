@@ -179,7 +179,7 @@ async function jupiterRouteQuotes(recent:any[]) {
 async function dexScreenerAndAuthorities() {
   const recent=await rpc("mc_market_data_recent_trades",{p_limit:150});
   jupiterQuoteStatus=await jupiterRouteQuotes(recent);
-  const mints=[...new Set((recent||[]).map((x:any)=>x.token_mint).filter(Boolean))].slice(0,10);
+  const mints:string[]=[...new Set<string>((recent||[]).map((x:any)=>String(x.token_mint||"")).filter((mint:string)=>mint.length>0))].slice(0,10);
   await mapLimit(mints,4,async mint=>{
     try{
       const url=`${DEXSCREENER}/token-pairs/v1/solana/${encodeURIComponent(mint)}`;
@@ -268,7 +268,7 @@ async function pumpDataLargeTrades(){
 }
 
 async function cryptoComMarketData(){
-  const call=async(path)=>{
+  const call=async(path:string)=>{
     const body=await get(CRYPTOCOM+"/"+path);
     if(String(body?.code)!=="0")throw new Error("crypto_com_"+path+"_code_"+String(body?.code||"unknown"));
     return body?.result?.data??[];
@@ -388,8 +388,7 @@ Deno.serve(async(req:Request)=>{
       synthetic_data:false,interpolation:false,crypto_com:cryptoComStatus,backfill:backfillResults,liquidation_stream:liquidationStream,pumpdata_large_trades:pumpdataLargeTradeStatus,jupiter_quotes:jupiterQuoteStatus,errors:errors.slice(0,50)}}
   });
   for(const cursor of backfillResults){
-    const completed=await rpc("mc_market_data_advance_cursor",{p_provider:cursor.provider,p_instrument_key:cursor.instrument,p_timeframe:cursor.timeframe,p_next_start_ms:cursor.next_start_ms,p_error:null});
-    cursor.completed=completed;
+    await rpc("mc_market_data_advance_cursor",{p_provider:cursor.provider,p_instrument_key:cursor.instrument,p_timeframe:cursor.timeframe,p_next_start_ms:cursor.next_start_ms,p_error:null});
   }
     let tradesWritten=0;
   for(let i=0;i<trades.length;i+=500){
