@@ -19,7 +19,7 @@ export default async function handler(req,res){
   if(!rule)return json(res,403,{error:"Provider host, path or method is not allow-listed."});
   if(req.method==="POST"){
     const method=req.body?.method;
-    if(target.hostname!=="api.mainnet-beta.solana.com"||method!=="getTokenAccountsByOwner")return json(res,403,{error:"Only public Solana token-account balance reads are permitted."});
+    if(target.hostname!=="api.mainnet-beta.solana.com"||!["getTokenAccountsByOwner","getAccountInfo","getTokenSupply","getTokenLargestAccounts"].includes(method))return json(res,403,{error:"Only public Solana token-account and mint metadata reads are permitted."});
   }
   try{
     const headers={accept:"application/json"};
