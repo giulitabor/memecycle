@@ -216,7 +216,7 @@ async function cryptoComMarket(req,res){
  }
  if(action==="book"){const d=String(req.query?.depth||"10");if(!["5","10","20","50"].includes(d))return json(res,400,{error:"Depth must be 5, 10, 20 or 50."});p.set("depth",d);}
  if(action==="trades")p.set("count",String(Math.min(150,Math.max(1,Number(req.query?.count)||50))));
- if(action==="candlestick"){const tf=String(req.query?.timeframe||"1h");if(!CRYPTOCOM_TIMEFRAMES.has(tf))return json(res,400,{error:"Unsupported timeframe."});p.set("timeframe",tf);p.set("count",String(Math.min(500,Math.max(1,Number(req.query?.count)||200))));}
+ if(action==="candlestick"){const tf=String(req.query?.timeframe||"1h");if(!CRYPTOCOM_TIMEFRAMES.has(tf))return json(res,400,{error:"Unsupported timeframe."});p.set("timeframe",tf);p.set("count",String(Math.min(500,Math.max(1,Number(req.query?.count)||200))));for(const key of ["start_ts","end_ts"]){if(req.query?.[key]!==undefined){const n=Number(req.query[key]);if(!Number.isSafeInteger(n)||n<=0)return json(res,400,{error:"Invalid "+key+" timestamp."});p.set(key,String(n));}}}
  if(action==="tickers"&&req.query?.instrument_name){const a=String(req.query.instrument_name).split(",").slice(0,100);if(!a.every(symbolOk))return json(res,400,{error:"Invalid instrument list."});p.set("instrument_name",a.join(","));}
  const url=CRYPTOCOM_BASE+"/get-"+action+(p.size?"?"+p.toString():"");
  try{
