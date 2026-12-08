@@ -31,8 +31,9 @@ async function researchSummary(res) {
               trench_paper_positions:p.open_positions||0,trench_strategy_signals:p.recent_signals?.length||0,
               trench_high_confidence_clusters:payload.funding?.high_confidence_clusters||0,
               trench_clusters_3plus:payload.funding?.clusters_3plus||0,
-              wallet_metric_rows:0,wallet_cluster_edges:0,tracked_tokens:0,signals:0,snapshots:0,
-              forecast_trials:0,event_study_rows:0,event_studies_resolved:0,event_studies_pending:0,event_studies_insufficient_data:0
+              wallet_metric_rows:c.wallet_metric_rows||0,wallet_cluster_edges:c.wallet_cluster_edges||0,tracked_tokens:c.tracked_tokens||0,signals:c.signals||0,snapshots:c.snapshots||0,
+              forecast_trials:c.forecast_trials||0,event_study_rows:c.event_study_rows||0,event_studies_resolved:0,event_studies_pending:0,event_studies_insufficient_data:0,
+              wallet_profiles:payload.funding?.wallet_profiles||0,wallet_funding_links:payload.funding?.funding_links||0,wallet_funding_clusters:payload.funding?.funding_clusters||0
             },
             paper:p,worker:payload.worker,ingestion:payload.ingestion,funding:payload.funding,execution:payload.execution,
             market_data:m,historical_outcomes:h,trench:t,ingestion_sources:(m.providers||[]).map(x=>({source_key:x.provider||x.source||"market provider",provider:x.provider||x.source||"market provider",enabled:true,status:x.status||"unknown",last_success_at:x.finished_at||null,last_error:x.error||null,records_seen:x.records_seen||0})),
