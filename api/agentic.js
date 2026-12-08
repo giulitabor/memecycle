@@ -3,7 +3,7 @@ async function feeds(res){const generated_at=new Date().toISOString(),sources=[]
 async function researchSummary(res) {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceKey) return json(res,200,{status:"not_configured",note:"Server-side research database credentials are not configured."});
+  if (!supabaseUrl || !serviceKey) { try { const upstream=await fetch("https://memecycle.vercel.app/api/agentic?view=research",{headers:{accept:"application/json"},signal:AbortSignal.timeout(15000)}); const payload=await upstream.json(); if(upstream.ok&&payload.status==="connected") return json(res,200,{...payload,summary_source:"production_read_only_bridge"}); return json(res,200,{status:"unavailable",note:"Preview could not read the production research summary.",upstream_status:upstream.status}); } catch(error) { return json(res,200,{status:"unavailable",note:"Preview research-summary bridge unavailable.",detail:String(error?.message||error).slice(0,160)}); } }
   let base;
   try { base = new URL(supabaseUrl); } catch { return json(res,503,{status:"unavailable",note:"Invalid research database URL."}); }
   if (base.protocol !== "https:" || !base.hostname.endsWith(".supabase.co")) return json(res,503,{status:"unavailable",note:"Research database URL failed the host safety check."});
