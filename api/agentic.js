@@ -3,7 +3,49 @@ async function feeds(res){const generated_at=new Date().toISOString(),sources=[]
 async function researchSummary(res) {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceKey) { try { const upstream=await fetch("https://memecycle.vercel.app/api/agentic?view=research",{headers:{accept:"application/json"},signal:AbortSignal.timeout(15000)}); const payload=await upstream.json(); if(upstream.ok&&payload.status==="connected") return json(res,200,{...payload,summary_source:"production_read_only_bridge"}); return json(res,200,{status:"unavailable",note:"Preview could not read the production research summary.",upstream_status:upstream.status}); } catch(error) { return json(res,200,{status:"unavailable",note:"Preview research-summary bridge unavailable.",detail:String(error?.message||error).slice(0,160)}); } }
+  if (!supabaseUrl || !serviceKey) {
+    const anonKey = process.env.SUPABASE_ANON_KEY;
+    if (supabaseUrl && anonKey) {
+      try {
+        const baseUrl = new URL(supabaseUrl);
+        if (baseUrl.protocol !== "https:" || !baseUrl.hostname.endsWith(".supabase.co")) throw new Error("Research database URL failed the host safety check.");
+        const edge = await fetch(baseUrl.origin + "/functions/v1/probability-dashboard-state", {
+          headers: { apikey: anonKey, authorization: "Bearer " + anonKey, accept: "application/json" },
+          signal: AbortSignal.timeout(15000)
+        });
+        const payload = await edge.json();
+        if (edge.ok && payload.ok && payload.status === "connected") {
+          const p = payload.paper || {}, t = payload.trench || {}, m = payload.market_data || {}, h = payload.historical_outcomes || {};
+          const c = payload.counts || {};
+          return json(res,200,{
+            status:"connected", summary_source:"probability-dashboard-state", generated_at:payload.generated_at,
+            counts:{
+              market_observations:c.market_observations||0,market_candles:c.market_candles||0,market_trades:c.market_trades||0,
+              market_orderbooks:c.market_orderbooks||0,market_pool_snapshots:c.market_pool_snapshots||0,
+              market_authority_snapshots:c.market_authority_snapshots||0,market_candle_outcomes:c.market_candle_outcomes||0,
+              market_candle_outcomes_labeled:c.market_candle_outcomes_labeled||0,
+              historical_candle_samples:c.historical_candle_samples||0,historical_candle_tokens:c.historical_candle_tokens||0,
+              historical_pool_total:c.historical_pool_total||0,historical_pool_completed:c.historical_pool_completed||0,
+              historical_candles:c.historical_candles||0,onchain_trade_events:c.onchain_trade_events||0,
+              onchain_unique_traders_in_latest_sample:c.onchain_unique_traders||0,onchain_tokens_in_latest_sample:c.onchain_tokens||0,
+              trench_paper_positions:p.open_positions||0,trench_strategy_signals:p.recent_signals?.length||0,
+              trench_high_confidence_clusters:payload.funding?.high_confidence_clusters||0,
+              trench_clusters_3plus:payload.funding?.clusters_3plus||0,
+              wallet_metric_rows:0,wallet_cluster_edges:0,tracked_tokens:0,signals:0,snapshots:0,
+              forecast_trials:0,event_study_rows:0,event_studies_resolved:0,event_studies_pending:0,event_studies_insufficient_data:0
+            },
+            paper:p,worker:payload.worker,ingestion:payload.ingestion,funding:payload.funding,execution:payload.execution,
+            market_data:m,historical_outcomes:h,trench:t,ingestion_sources:(m.providers||[]).map(x=>({source_key:x.provider||x.source||"market provider",provider:x.provider||x.source||"market provider",enabled:true,status:x.status||"unknown",last_success_at:x.finished_at||null,last_error:x.error||null,records_seen:x.records_seen||0})),
+            last_signal_at:null,last_snapshot_at:null,methodology:{paper:"Existing trench_intelligence paper account; read-only dashboard bridge. No orders created by this page."}
+          });
+        }
+        return json(res,200,{status:"unavailable",note:"The paper and research summary function did not return a connected state.",upstream_status:edge.status,detail:payload?.error||payload?.message||null});
+      } catch(error) {
+        return json(res,200,{status:"unavailable",note:"Could not reach the research dashboard function.",detail:String(error?.message||error).slice(0,180)});
+      }
+    }
+    return json(res,200,{status:"unavailable",note:"Server-side research database credentials are not configured."});
+  }
   let base;
   try { base = new URL(supabaseUrl); } catch { return json(res,503,{status:"unavailable",note:"Invalid research database URL."}); }
   if (base.protocol !== "https:" || !base.hostname.endsWith(".supabase.co")) return json(res,503,{status:"unavailable",note:"Research database URL failed the host safety check."});
@@ -185,6 +227,7 @@ const PROBABILITY_PROVIDER_RULES=[
  {host:"api.exchange.coinbase.com",methods:["GET"],paths:[/^\/products\/BTC-USD\/candles$/],cache:"s-maxage=3600, stale-while-revalidate=7200"},
  {host:"api.dexscreener.com",methods:["GET"],paths:[/^\/latest\/dex\/search$/, /^\/token-pairs\/v1\/[a-z0-9-]+\/[A-Za-z0-9]+$/],cache:"s-maxage=30, stale-while-revalidate=60"},
  {host:"api.geckoterminal.com",methods:["GET"],paths:[/^\/api\/v2\/networks\/[a-z0-9-]+\/pools\/[A-Za-z0-9]+\/ohlcv\/day$/],cache:"s-maxage=1800, stale-while-revalidate=3600"},
+ {host:"www.bitstamp.net",methods:["GET"],paths:[/^\\/api\\/v2\\/ohlc\\/btcusd\\/$/],cache:"s-maxage=3600, stale-while-revalidate=7200"},
  {host:"api.mainnet-beta.solana.com",methods:["POST"],paths:[/^\/$/],cache:"no-store"}
 ];
 async function probabilityProxy(req,res){
@@ -195,7 +238,7 @@ async function probabilityProxy(req,res){
  if(target.protocol!=="https:"||target.username||target.password||target.port)return json(res,400,{error:"Only standard HTTPS provider URLs are permitted."});
  const rule=PROBABILITY_PROVIDER_RULES.find(x=>x.host===target.hostname&&x.methods.includes(req.method)&&x.paths.some(p=>p.test(target.pathname)));
  if(!rule)return json(res,403,{error:"Provider host, path or method is not allow-listed."});
- if(req.method==="POST"&&(target.hostname!=="api.mainnet-beta.solana.com"||!["getTokenAccountsByOwner","getAccountInfo","getTokenSupply","getTokenLargestAccounts"].includes(req.body?.method)))return json(res,403,{error:"Only public Solana token-account and mint metadata reads are permitted."});
+ if(req.method==="POST"&&(target.hostname!=="api.mainnet-beta.solana.com"||!["getTokenAccountsByOwner","getAccountInfo","getTokenSupply","getTokenLargestAccounts","getMultipleAccounts"].includes(req.body?.method)))return json(res,403,{error:"Only public Solana token-account and mint metadata reads are permitted."});
  try{
   const headers={accept:"application/json"};if(req.method==="POST")headers["content-type"]="application/json";
   const response=await fetch(target.toString(),{method:req.method,headers,body:req.method==="POST"?JSON.stringify(req.body||{}):undefined,signal:AbortSignal.timeout(15000)});
