@@ -4,13 +4,13 @@ async function researchSummary(res) {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serviceKey) {
-    const anonKey = process.env.SUPABASE_ANON_KEY;
+    const anonKey = process.env.PROBABILITY_SUPABASE_API_KEY;
     if (supabaseUrl && anonKey) {
       try {
         const baseUrl = new URL(supabaseUrl);
         if (baseUrl.protocol !== "https:" || !baseUrl.hostname.endsWith(".supabase.co")) throw new Error("Research database URL failed the host safety check.");
         const edge = await fetch(baseUrl.origin + "/functions/v1/probability-dashboard-state", {
-          headers: { apikey: anonKey, authorization: "Bearer " + anonKey, accept: "application/json" },
+          headers: { apikey: anonKey, accept: "application/json" },
           signal: AbortSignal.timeout(15000)
         });
         const payload = await edge.json();
