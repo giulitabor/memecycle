@@ -9,7 +9,7 @@ const env = import.meta.env;
 const configured = Boolean(env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY);
 const db = configured ? createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY) : null;
 
-const route = window.location.pathname.replace(/\\/+$/, '') || '/';
+const route = window.location.pathname.replace(/\/+$/, '') || '/';
 if (route === '/agentic') {
   import('./agentic.js').then(({ initAgenticTerminal }) => initAgenticTerminal()).catch(error => {
     document.querySelector('#app').innerHTML = `<main style="padding:3rem;color:#f5f5f5;background:#080b0a;min-height:100vh"><h1>Agentic terminal unavailable</h1><p>${String(error?.message || error)}</p><a href="/">Return home</a></main>`;
