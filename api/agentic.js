@@ -227,7 +227,7 @@ const PROBABILITY_PROVIDER_RULES=[
  {host:"api.exchange.coinbase.com",methods:["GET"],paths:[/^\/products\/BTC-USD\/candles$/],cache:"s-maxage=3600, stale-while-revalidate=7200"},
  {host:"api.dexscreener.com",methods:["GET"],paths:[/^\/latest\/dex\/search$/, /^\/token-pairs\/v1\/[a-z0-9-]+\/[A-Za-z0-9]+$/],cache:"s-maxage=30, stale-while-revalidate=60"},
  {host:"api.geckoterminal.com",methods:["GET"],paths:[/^\/api\/v2\/networks\/[a-z0-9-]+\/pools\/[A-Za-z0-9]+\/ohlcv\/day$/],cache:"s-maxage=1800, stale-while-revalidate=3600"},
- {host:"www.bitstamp.net",methods:["GET"],paths:[/^\\/api\\/v2\\/ohlc\\/btcusd\\/$/],cache:"s-maxage=3600, stale-while-revalidate=7200"},
+ {host:"www.bitstamp.net",methods:["GET"],paths:[/^\/api\/v2\/ohlc\/btcusd\/$/],cache:"s-maxage=3600, stale-while-revalidate=7200"},
  {host:"api.mainnet-beta.solana.com",methods:["POST"],paths:[/^\/$/],cache:"no-store"}
 ];
 async function probabilityProxy(req,res){
